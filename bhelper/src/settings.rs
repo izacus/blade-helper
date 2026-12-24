@@ -24,7 +24,11 @@ pub enum SettingValue {
     PerfMode { mode: PerfMode, fan_mode: FanMode },
     CpuBoost(CpuBoost),
     GpuBoost(GpuBoost),
-    Fan { mode: FanMode, rpm: Option<u16> },
+    Fan {
+        mode: FanMode,
+        rpm: Option<u16>,
+        gpu_rpm: Option<u16>,
+    },
     MaxFanSpeed(MaxFanSpeedMode),
     KeyboardBrightness(u8),
     KeyboardColor(Rgb),
@@ -119,10 +123,13 @@ impl std::fmt::Display for SettingValue {
             }
             SettingValue::CpuBoost(boost) => write!(f, "{:?}", boost),
             SettingValue::GpuBoost(boost) => write!(f, "{:?}", boost),
-            SettingValue::Fan { mode, rpm } => match (mode, rpm) {
-                (FanMode::Auto, _) => write!(f, "Auto"),
-                (FanMode::Manual, Some(rpm)) => write!(f, "Manual @ {} RPM", rpm),
-                (FanMode::Manual, None) => write!(f, "Manual"),
+            SettingValue::Fan { mode, rpm, gpu_rpm } => match (mode, rpm, gpu_rpm) {
+                (FanMode::Auto, _, _) => write!(f, "Auto"),
+                (FanMode::Manual, Some(cpu), Some(gpu)) if cpu != gpu => {
+                    write!(f, "Manual @ {} / {} RPM", cpu, gpu)
+                }
+                (FanMode::Manual, Some(rpm), _) => write!(f, "Manual @ {} RPM", rpm),
+                (FanMode::Manual, None, _) => write!(f, "Manual"),
             },
             SettingValue::MaxFanSpeed(mode) => write!(f, "{:?}", mode),
             SettingValue::KeyboardBrightness(b) => write!(f, "{}", b),
@@ -167,6 +174,24 @@ mod tests {
         assert_eq!(
             SettingValue::FnKeyMode(FnKeyMode::Multimedia).to_string(),
             "Multimedia"
+        );
+        assert_eq!(
+            SettingValue::Fan {
+                mode: FanMode::Manual,
+                rpm: Some(3800),
+                gpu_rpm: None,
+            }
+            .to_string(),
+            "Manual @ 3800 RPM"
+        );
+        assert_eq!(
+            SettingValue::Fan {
+                mode: FanMode::Manual,
+                rpm: Some(3500),
+                gpu_rpm: Some(3000),
+            }
+            .to_string(),
+            "Manual @ 3500 / 3000 RPM"
         );
     }
 

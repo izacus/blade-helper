@@ -185,14 +185,17 @@ impl BladeDevice {
             }
             Setting::FanMode => {
                 let (_, fan_mode) = command::get_perf_mode(&self.inner)?;
-                let rpm = if fan_mode == types::FanMode::Manual {
-                    Some(command::get_fan_rpm(&self.inner, types::FanZone::Zone1)?)
+                let (rpm, gpu_rpm) = if fan_mode == types::FanMode::Manual {
+                    let z1 = command::get_fan_rpm(&self.inner, types::FanZone::Zone1)?;
+                    let z2 = command::get_fan_rpm(&self.inner, types::FanZone::Zone2).ok();
+                    (Some(z1), z2)
                 } else {
-                    None
+                    (None, None)
                 };
                 Ok(SettingValue::Fan {
                     mode: fan_mode,
                     rpm,
+                    gpu_rpm,
                 })
             }
             Setting::MaxFanSpeed => {
@@ -255,10 +258,21 @@ impl BladeDevice {
             SettingValue::GpuBoost(boost) => {
                 command::set_gpu_boost(&self.inner, boost)?;
             }
-            SettingValue::Fan { mode, rpm } => {
+            SettingValue::Fan { mode, rpm, gpu_rpm } => {
+                if gpu_rpm.is_some() {
+                    // Verify the device has a second fan zone before switching to Manual mode
+                    command::get_fan_rpm(&self.inner, types::FanZone::Zone2)?;
+                }
                 command::set_fan_mode(&self.inner, mode)?;
-                if let Some(rpm) = rpm {
-                    command::set_fan_rpm(&self.inner, rpm)?;
+                match (rpm, gpu_rpm) {
+                    (Some(cpu), Some(gpu)) => {
+                        command::set_fan_rpm_zone(&self.inner, types::FanZone::Zone1, cpu)?;
+                        command::set_fan_rpm_zone(&self.inner, types::FanZone::Zone2, gpu)?;
+                    }
+                    (Some(rpm), None) => {
+                        command::set_fan_rpm(&self.inner, rpm)?;
+                    }
+                    _ => {}
                 }
             }
             SettingValue::MaxFanSpeed(mode) => {

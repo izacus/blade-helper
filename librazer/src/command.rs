@@ -152,16 +152,44 @@ pub fn get_gpu_boost(device: &Device) -> Result<GpuBoost> {
     GpuBoost::try_from(get_boost_internal(device, Cluster::Gpu)?)
 }
 
-/// Sets the fan speed in RPM. Valid range is 2000-5000.
-///
-/// Requires Balanced performance mode with Manual fan mode.
-pub fn set_fan_rpm(device: &Device, rpm: u16) -> Result<()> {
-    if !(2000..=5000).contains(&rpm) {
+fn validate_fan_rpm(rpm: u16, range: (u16, u16)) -> Result<()> {
+    let (min_rpm, max_rpm) = range;
+    if !(min_rpm..=max_rpm).contains(&rpm) {
         return Err(RazerError::PreconditionFailed(format!(
-            "RPM must be between 2000 and 5000, got {}",
-            rpm
+            "RPM must be between {} and {}, got {}",
+            min_rpm, max_rpm, rpm
         )));
     }
+    Ok(())
+}
+
+/// Sets the fan speed in RPM for a single fan zone (`FanZone::Zone1` = CPU, `FanZone::Zone2` = GPU).
+///
+/// Requires Balanced performance mode with Manual fan mode.
+pub fn set_fan_rpm_zone(device: &Device, fan_zone: FanZone, rpm: u16) -> Result<()> {
+    validate_fan_rpm(rpm, device.info.fan_rpm_range)?;
+    if get_perf_mode(device)? != (PerfMode::Balanced, FanMode::Manual) {
+        return Err(RazerError::PreconditionFailed(format!(
+            "Performance mode must be {:?} and fan mode must be {:?}",
+            PerfMode::Balanced,
+            FanMode::Manual
+        )));
+    }
+    debug!("Setting fan zone {} RPM to {}", fan_zone as u8, rpm);
+    send_command(
+        device,
+        cmd::SET_FAN_RPM,
+        &[0x01, fan_zone as u8, (rpm / 100) as u8],
+    )
+    .map(|_| ())
+}
+
+/// Sets the fan speed in RPM for all fan zones.
+///
+/// Valid range is determined by [`Descriptor::fan_rpm_range`](crate::descriptor::Descriptor::fan_rpm_range).
+/// Requires Balanced performance mode with Manual fan mode.
+pub fn set_fan_rpm(device: &Device, rpm: u16) -> Result<()> {
+    validate_fan_rpm(rpm, device.info.fan_rpm_range)?;
     if get_perf_mode(device)? != (PerfMode::Balanced, FanMode::Manual) {
         return Err(RazerError::PreconditionFailed(format!(
             "Performance mode must be {:?} and fan mode must be {:?}",
@@ -174,15 +202,15 @@ pub fn set_fan_rpm(device: &Device, rpm: u16) -> Result<()> {
         send_command(
             device,
             cmd::SET_FAN_RPM,
-            &[0, zone as u8, (rpm / 100) as u8],
+            &[0x01, zone as u8, (rpm / 100) as u8],
         )
         .map(|_| ())
     })
 }
 
-/// Gets the current fan RPM for the specified zone.
+/// Gets the current target fan RPM for the specified zone.
 pub fn get_fan_rpm(device: &Device, fan_zone: FanZone) -> Result<u16> {
-    let response = device.send(Packet::new(cmd::GET_FAN_RPM, &[0, fan_zone as u8, 0]))?;
+    let response = device.send(Packet::new(cmd::GET_FAN_RPM, &[0x01, fan_zone as u8, 0]))?;
     if response.get_args()[1] != fan_zone as u8 {
         return Err(RazerError::ResponseMismatch);
     }
@@ -538,6 +566,16 @@ pub fn set_battery_care(device: &Device, mode: BatteryCare) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_validate_fan_rpm() {
+        assert!(validate_fan_rpm(1900, (1900, 5700)).is_ok());
+        assert!(validate_fan_rpm(3800, (1900, 5700)).is_ok());
+        assert!(validate_fan_rpm(5700, (1900, 5700)).is_ok());
+        assert!(validate_fan_rpm(1800, (1900, 5700)).is_err());
+        assert!(validate_fan_rpm(5800, (1900, 5700)).is_err());
+        assert!(validate_fan_rpm(5100, (2000, 5000)).is_err());
+    }
 
     #[test]
     fn test_update_flag_bit_preserves_other_bits() {

@@ -144,11 +144,13 @@ pub enum FanCommand {
     /// Set fan to automatic mode
     Auto,
 
-    /// Set fan to manual mode with specific RPM
+    /// Set fan to manual mode with specific RPM (optionally separate CPU/GPU fan RPM)
     Manual {
-        /// Fan speed in RPM (2000-5000)
-        #[arg(value_parser = clap::value_parser!(u16).range(2000..=5000))]
+        /// Fan speed in RPM (or CPU fan RPM if gpu_rpm is also provided)
         rpm: u16,
+
+        /// Optional separate GPU fan speed in RPM
+        gpu_rpm: Option<u16>,
     },
 
     /// Enable or disable max fan speed mode
@@ -297,6 +299,35 @@ mod tests {
             cli.command,
             Commands::Get {
                 setting: SettingName::FnKey
+            }
+        ));
+    }
+
+    #[test]
+    fn test_cli_parse_fan_manual() {
+        let cli = Cli::try_parse_from(["bhelper", "set", "fan", "manual", "5700"]).unwrap();
+        assert!(matches!(
+            cli.command,
+            Commands::Set {
+                setting: SetCommand::Fan {
+                    action: FanCommand::Manual {
+                        rpm: 5700,
+                        gpu_rpm: None
+                    }
+                }
+            }
+        ));
+
+        let cli = Cli::try_parse_from(["bhelper", "set", "fan", "manual", "3500", "3000"]).unwrap();
+        assert!(matches!(
+            cli.command,
+            Commands::Set {
+                setting: SetCommand::Fan {
+                    action: FanCommand::Manual {
+                        rpm: 3500,
+                        gpu_rpm: Some(3000)
+                    }
+                }
             }
         ));
     }

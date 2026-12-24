@@ -106,10 +106,12 @@ fn cmd_set(setting: SetCommand, json: bool) -> Result<()> {
                 FanCommand::Auto => SettingValue::Fan {
                     mode: FanMode::Auto,
                     rpm: None,
+                    gpu_rpm: None,
                 },
-                FanCommand::Manual { rpm } => SettingValue::Fan {
+                FanCommand::Manual { rpm, gpu_rpm } => SettingValue::Fan {
                     mode: FanMode::Manual,
                     rpm: Some(rpm),
+                    gpu_rpm,
                 },
                 FanCommand::Max { mode } => SettingValue::MaxFanSpeed(mode),
             };

@@ -7,6 +7,8 @@ pub struct Descriptor {
     pub name: &'static str,
     pub pid: u16,
     pub features: &'static [&'static str],
+    /// Valid manual fan RPM range `(min_rpm, max_rpm)` for this model.
+    pub fan_rpm_range: (u16, u16),
 }
 
 pub const SUPPORTED: &[Descriptor] = &[
@@ -22,6 +24,7 @@ pub const SUPPORTED: &[Descriptor] = &[
             feature::LIGHTSALWAYSON,
             feature::PERF,
         ],
+        fan_rpm_range: (2000, 5000),
     },
     Descriptor {
         model_number_prefix: "RZ09-0482X",
@@ -34,6 +37,7 @@ pub const SUPPORTED: &[Descriptor] = &[
             feature::LIGHTSALWAYSON,
             feature::PERF,
         ],
+        fan_rpm_range: (2000, 5000),
     },
     Descriptor {
         model_number_prefix: "RZ09-0530",
@@ -48,6 +52,7 @@ pub const SUPPORTED: &[Descriptor] = &[
             feature::LIDLOGO,
             feature::PERF,
         ],
+        fan_rpm_range: (1900, 5700),
     },
 ];
 
