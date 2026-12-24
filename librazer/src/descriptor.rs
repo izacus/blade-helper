@@ -35,6 +35,18 @@ pub const SUPPORTED: &[Descriptor] = &[
             feature::PERF,
         ],
     },
+    Descriptor {
+        model_number_prefix: "RZ09-0530",
+        name: "Razer Blade 14\" (2025)",
+        pid: 0x02c5,
+        features: &[
+            feature::BATTERYCARE,
+            feature::FAN,
+            feature::KBDBACKLIGHT,
+            feature::LIDLOGO,
+            feature::PERF,
+        ],
+    },
 ];
 
 const _VALIDATE_FEATURES: () = {
