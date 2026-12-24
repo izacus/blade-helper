@@ -50,7 +50,7 @@ pub enum Commands {
 
 #[derive(Subcommand)]
 pub enum SetCommand {
-    /// Set performance mode (balanced, silent, custom)
+    /// Set performance mode (balanced, performance, silent, custom)
     Perf {
         #[arg(value_enum)]
         mode: PerfMode,
@@ -157,4 +157,22 @@ pub enum SettingName {
     BatteryCare,
     /// Lights always on mode
     LightsAlwaysOn,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_cli_parse_perf_mode() {
+        let cli = Cli::try_parse_from(["bhelper", "set", "perf", "performance"]).unwrap();
+        assert!(matches!(
+            cli.command,
+            Commands::Set {
+                setting: SetCommand::Perf {
+                    mode: PerfMode::Performance
+                }
+            }
+        ));
+    }
 }

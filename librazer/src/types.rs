@@ -51,11 +51,12 @@ impl ThermalZone {
     pub const ALL: [ThermalZone; 2] = [ThermalZone::Zone1, ThermalZone::Zone2];
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, EnumIter, ValueEnum)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, EnumIter, ValueEnum)]
 pub enum PerfMode {
     Balanced = 0,
-    Silent = 5,
+    Performance = 2,
     Custom = 4,
+    Silent = 5,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, EnumIter, ValueEnum)]
@@ -108,7 +109,7 @@ pub enum BatteryCare {
 }
 
 impl_try_from_u8!(GpuBoost { 0 => Low, 1 => Medium, 2 => High });
-impl_try_from_u8!(PerfMode { 0 => Balanced, 5 => Silent, 4 => Custom });
+impl_try_from_u8!(PerfMode { 0 => Balanced, 2 => Performance, 4 => Custom, 5 => Silent });
 impl_try_from_u8!(FanMode { 0 => Auto, 1 => Manual });
 impl_try_from_u8!(CpuBoost { 0 => Low, 1 => Medium, 2 => High, 3 => Boost, 4 => Overclock });
 impl_try_from_u8!(LightsAlwaysOn { 0 => Disable, 3 => Enable });
@@ -122,8 +123,9 @@ mod tests {
     #[test]
     fn test_perf_mode_try_from() {
         assert_eq!(PerfMode::try_from(0).unwrap(), PerfMode::Balanced);
-        assert_eq!(PerfMode::try_from(5).unwrap(), PerfMode::Silent);
+        assert_eq!(PerfMode::try_from(2).unwrap(), PerfMode::Performance);
         assert_eq!(PerfMode::try_from(4).unwrap(), PerfMode::Custom);
+        assert_eq!(PerfMode::try_from(5).unwrap(), PerfMode::Silent);
         assert!(PerfMode::try_from(99).is_err());
     }
 

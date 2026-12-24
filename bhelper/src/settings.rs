@@ -109,3 +109,18 @@ impl std::fmt::Display for SettingValue {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_json_device_state_from() {
+        let state = DeviceState {
+            perf_mode: Some(PerfMode::Performance),
+            ..Default::default()
+        };
+        let json = JsonDeviceState::from(&state);
+        assert_eq!(json.perf_mode.as_deref(), Some("Performance"));
+    }
+}

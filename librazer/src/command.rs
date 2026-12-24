@@ -69,7 +69,7 @@ fn set_perf_mode_internal(device: &Device, perf_mode: PerfMode, fan_mode: FanMod
 }
 
 fn set_boost_internal(device: &Device, cluster: Cluster, boost: u8) -> Result<()> {
-    let args = &[0, cluster as u8, boost];
+    let args = &[0x01, cluster as u8, boost];
     if get_perf_mode(device)? != (PerfMode::Custom, FanMode::Auto) {
         return Err(RazerError::PreconditionFailed(format!(
             "Performance mode must be {:?}",

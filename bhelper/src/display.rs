@@ -39,6 +39,7 @@ pub fn print_status(device: &BladeDevice, state: &DeviceState) {
         let mode_color = match perf_mode {
             PerfMode::Silent => "Silent".green(),
             PerfMode::Balanced => "Balanced".yellow(),
+            PerfMode::Performance => "Performance".magenta(),
             PerfMode::Custom => "Custom".red(),
         };
         print!("{} {}", "Performance:".dimmed(), mode_color);
