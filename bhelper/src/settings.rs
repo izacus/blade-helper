@@ -1,5 +1,6 @@
 use librazer::types::{
-    BatteryCare, CpuBoost, FanMode, GpuBoost, LightsAlwaysOn, LogoMode, MaxFanSpeedMode, PerfMode,
+    BatteryChargeLimit, CpuBoost, FanMode, GpuBoost, LightsAlwaysOn, LogoMode, MaxFanSpeedMode,
+    OneTimeCharge, PerfMode,
 };
 use serde::Serialize;
 
@@ -13,6 +14,7 @@ pub enum Setting {
     KeyboardBrightness,
     LogoMode,
     BatteryCare,
+    OneTimeCharge,
     LightsAlwaysOn,
 }
 
@@ -25,7 +27,8 @@ pub enum SettingValue {
     MaxFanSpeed(MaxFanSpeedMode),
     KeyboardBrightness(u8),
     LogoMode(LogoMode),
-    BatteryCare(BatteryCare),
+    BatteryCare(BatteryChargeLimit),
+    OneTimeCharge(OneTimeCharge),
     LightsAlwaysOn(LightsAlwaysOn),
 }
 
@@ -40,7 +43,8 @@ pub struct DeviceState {
     pub max_fan_speed: Option<MaxFanSpeedMode>,
     pub keyboard_brightness: Option<u8>,
     pub logo_mode: Option<LogoMode>,
-    pub battery_care: Option<BatteryCare>,
+    pub battery_care: Option<BatteryChargeLimit>,
+    pub one_time_charge: Option<OneTimeCharge>,
     pub lights_always_on: Option<LightsAlwaysOn>,
 }
 
@@ -56,6 +60,8 @@ pub struct JsonDeviceState {
     pub keyboard_brightness: Option<u8>,
     pub logo_mode: Option<String>,
     pub battery_care: Option<String>,
+    pub battery_charge_limit: Option<u8>,
+    pub one_time_charge: Option<String>,
     pub lights_always_on: Option<String>,
 }
 
@@ -71,7 +77,15 @@ impl From<&DeviceState> for JsonDeviceState {
             max_fan_speed: state.max_fan_speed.map(|m| format!("{:?}", m)),
             keyboard_brightness: state.keyboard_brightness,
             logo_mode: state.logo_mode.map(|m| format!("{:?}", m)),
-            battery_care: state.battery_care.map(|m| format!("{:?}", m)),
+            battery_care: state.battery_care.map(|c| {
+                if c.enabled {
+                    "Enable".to_string()
+                } else {
+                    "Disable".to_string()
+                }
+            }),
+            battery_charge_limit: state.battery_care.map(|c| c.limit),
+            one_time_charge: state.one_time_charge.map(|m| format!("{:?}", m)),
             lights_always_on: state.lights_always_on.map(|m| format!("{:?}", m)),
         }
     }
@@ -107,7 +121,14 @@ impl std::fmt::Display for SettingValue {
             SettingValue::MaxFanSpeed(mode) => write!(f, "{:?}", mode),
             SettingValue::KeyboardBrightness(b) => write!(f, "{}", b),
             SettingValue::LogoMode(mode) => write!(f, "{:?}", mode),
-            SettingValue::BatteryCare(care) => write!(f, "{:?}", care),
+            SettingValue::BatteryCare(care) => {
+                if care.enabled {
+                    write!(f, "Enable ({}%)", care.limit)
+                } else {
+                    write!(f, "Disable")
+                }
+            }
+            SettingValue::OneTimeCharge(mode) => write!(f, "{:?}", mode),
             SettingValue::LightsAlwaysOn(lights) => write!(f, "{:?}", lights),
         }
     }
@@ -118,15 +139,36 @@ mod tests {
     use super::*;
 
     #[test]
+    fn test_setting_value_display() {
+        assert_eq!(
+            SettingValue::BatteryCare(BatteryChargeLimit::enabled(75).unwrap()).to_string(),
+            "Enable (75%)"
+        );
+        assert_eq!(
+            SettingValue::BatteryCare(BatteryChargeLimit::disabled()).to_string(),
+            "Disable"
+        );
+        assert_eq!(
+            SettingValue::OneTimeCharge(OneTimeCharge::Enable).to_string(),
+            "Enable"
+        );
+    }
+
+    #[test]
     fn test_json_device_state_from() {
         let state = DeviceState {
             perf_mode: Some(PerfMode::Performance),
             fan_rpm_actual: Some(vec![3400, 3200]),
+            battery_care: Some(BatteryChargeLimit::enabled(65).unwrap()),
+            one_time_charge: Some(OneTimeCharge::Enable),
             ..Default::default()
         };
         let json = JsonDeviceState::from(&state);
         assert_eq!(json.perf_mode.as_deref(), Some("Performance"));
         assert_eq!(json.fan_rpm_actual, Some(vec![3400, 3200]));
+        assert_eq!(json.battery_care.as_deref(), Some("Enable"));
+        assert_eq!(json.battery_charge_limit, Some(65));
+        assert_eq!(json.one_time_charge.as_deref(), Some("Enable"));
 
         // Single-fan laptop support
         let single_fan = JsonDeviceState::from(&DeviceState {

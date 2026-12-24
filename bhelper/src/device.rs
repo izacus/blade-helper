@@ -145,9 +145,10 @@ impl BladeDevice {
             state.keyboard_brightness = command::get_keyboard_brightness(&self.inner).ok();
         }
 
-        // Battery care
+        // Battery care & one-time charge
         if self.supports("battery-care") {
-            state.battery_care = command::get_battery_care(&self.inner).ok();
+            state.battery_care = command::get_battery_charge_limit(&self.inner).ok();
+            state.one_time_charge = command::get_one_time_charge(&self.inner).ok();
         }
 
         // Logo mode
@@ -211,8 +212,15 @@ impl BladeDevice {
                 if !self.supports("battery-care") {
                     return Err(Error::FeatureNotSupported("battery-care".to_string()));
                 }
-                let care = command::get_battery_care(&self.inner)?;
+                let care = command::get_battery_charge_limit(&self.inner)?;
                 Ok(SettingValue::BatteryCare(care))
+            }
+            Setting::OneTimeCharge => {
+                if !self.supports("battery-care") {
+                    return Err(Error::FeatureNotSupported("battery-care".to_string()));
+                }
+                let mode = command::get_one_time_charge(&self.inner)?;
+                Ok(SettingValue::OneTimeCharge(mode))
             }
             Setting::LightsAlwaysOn => {
                 if !self.supports("lights-always-on") {
@@ -260,7 +268,13 @@ impl BladeDevice {
                 if !self.supports("battery-care") {
                     return Err(Error::FeatureNotSupported("battery-care".to_string()));
                 }
-                command::set_battery_care(&self.inner, care)?;
+                command::set_battery_charge_limit(&self.inner, care)?;
+            }
+            SettingValue::OneTimeCharge(mode) => {
+                if !self.supports("battery-care") {
+                    return Err(Error::FeatureNotSupported("battery-care".to_string()));
+                }
+                command::set_one_time_charge(&self.inner, mode)?;
             }
             SettingValue::LightsAlwaysOn(lights) => {
                 if !self.supports("lights-always-on") {

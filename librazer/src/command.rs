@@ -2,8 +2,8 @@ use crate::device::Device;
 use crate::error::{RazerError, Result};
 use crate::packet::Packet;
 use crate::types::{
-    BatteryCare, Cluster, CpuBoost, FanMode, FanZone, GpuBoost, LightsAlwaysOn, LogoMode,
-    MaxFanSpeedMode, PerfMode, ThermalZone,
+    BatteryCare, BatteryChargeLimit, Cluster, CpuBoost, FanMode, FanZone, GpuBoost,
+    LightsAlwaysOn, LogoMode, MaxFanSpeedMode, OneTimeCharge, PerfMode, ThermalZone,
 };
 use log::{debug, trace};
 
@@ -19,8 +19,9 @@ mod cmd {
     pub const SET_FAN_RPM: u16 = 0x0d01;
     pub const GET_FAN_RPM: u16 = 0x0d81;
     pub const GET_FAN_RPM_ACTUAL: u16 = 0x0d88;
-    pub const SET_MAX_FAN_SPEED: u16 = 0x070f;
-    pub const GET_MAX_FAN_SPEED: u16 = 0x078f;
+    // Feature flags register (bit 1 = max fan speed 0x02, bit 2 = one-time charge 0x04)
+    pub const SET_DEVICE_FLAGS: u16 = 0x070f;
+    pub const GET_DEVICE_FLAGS: u16 = 0x078f;
 
     // Logo commands
     pub const SET_LOGO_POWER: u16 = 0x0300;
@@ -203,6 +204,30 @@ pub fn get_fan_rpm_actual(device: &Device, fan_zone: FanZone) -> Result<u16> {
     Ok(args[2] as u16 * 100)
 }
 
+fn get_device_flags(device: &Device) -> Result<u8> {
+    let response = device.send(Packet::new(cmd::GET_DEVICE_FLAGS, &[0]))?;
+    response
+        .get_args()
+        .first()
+        .copied()
+        .ok_or(RazerError::InvalidDataSize {
+            expected: 1,
+            actual: 0,
+        })
+}
+
+fn set_device_flags(device: &Device, flags: u8) -> Result<()> {
+    send_command(device, cmd::SET_DEVICE_FLAGS, &[flags]).map(|_| ())
+}
+
+fn update_flag_bit(current: u8, mask: u8, enable: bool) -> u8 {
+    if enable {
+        current | mask
+    } else {
+        current & !mask
+    }
+}
+
 /// Enables or disables max fan speed mode. Requires Custom performance mode.
 pub fn set_max_fan_speed_mode(device: &Device, mode: MaxFanSpeedMode) -> Result<()> {
     if get_perf_mode(device)?.0 != PerfMode::Custom {
@@ -211,15 +236,45 @@ pub fn set_max_fan_speed_mode(device: &Device, mode: MaxFanSpeedMode) -> Result<
             PerfMode::Custom
         )));
     }
-    send_command(device, cmd::SET_MAX_FAN_SPEED, &[mode as u8]).map(|_| ())
+    let current = get_device_flags(device)?;
+    let updated = update_flag_bit(
+        current,
+        MaxFanSpeedMode::Enable as u8,
+        mode == MaxFanSpeedMode::Enable,
+    );
+    set_device_flags(device, updated)
 }
 
 /// Gets the current max fan speed mode setting.
 pub fn get_max_fan_speed_mode(device: &Device) -> Result<MaxFanSpeedMode> {
-    device
-        .send(Packet::new(cmd::GET_MAX_FAN_SPEED, &[0]))?
-        .get_args()[0]
-        .try_into()
+    let flags = get_device_flags(device)?;
+    if (flags & (MaxFanSpeedMode::Enable as u8)) != 0 {
+        Ok(MaxFanSpeedMode::Enable)
+    } else {
+        Ok(MaxFanSpeedMode::Disable)
+    }
+}
+
+/// Gets the current one-time full charge override setting.
+pub fn get_one_time_charge(device: &Device) -> Result<OneTimeCharge> {
+    let flags = get_device_flags(device)?;
+    if (flags & (OneTimeCharge::Enable as u8)) != 0 {
+        Ok(OneTimeCharge::Enable)
+    } else {
+        Ok(OneTimeCharge::Disable)
+    }
+}
+
+/// Enables or disables one-time full charge (temporarily charges to 100% once).
+pub fn set_one_time_charge(device: &Device, mode: OneTimeCharge) -> Result<()> {
+    debug!("Setting one-time charge to {:?}", mode);
+    let current = get_device_flags(device)?;
+    let updated = update_flag_bit(
+        current,
+        OneTimeCharge::Enable as u8,
+        mode == OneTimeCharge::Enable,
+    );
+    set_device_flags(device, updated)
 }
 
 /// Sets the fan mode to Auto or Manual. Requires Balanced performance mode.
@@ -347,21 +402,69 @@ pub fn set_lights_always_on(device: &Device, lights_always_on: LightsAlwaysOn) -
     Ok(())
 }
 
-/// Gets the battery care mode (limits charging to 80% to extend battery life).
-pub fn get_battery_care(device: &Device) -> Result<BatteryCare> {
-    device
-        .send(Packet::new(cmd::GET_BATTERY_CARE, &[0]))?
-        .get_args()[0]
-        .try_into()
+/// Gets the battery charge limit configuration (enabled state and percentage 50–80%).
+pub fn get_battery_charge_limit(device: &Device) -> Result<BatteryChargeLimit> {
+    let response = device.send(Packet::new(cmd::GET_BATTERY_CARE, &[0]))?;
+    let byte = response
+        .get_args()
+        .first()
+        .copied()
+        .ok_or(RazerError::InvalidDataSize {
+            expected: 1,
+            actual: 0,
+        })?;
+    byte.try_into()
 }
 
-/// Sets the battery care mode (limits charging to 80% to extend battery life).
-pub fn set_battery_care(device: &Device, mode: BatteryCare) -> Result<()> {
-    debug!("Setting battery care to {:?}", mode);
-    let args = &[mode as u8];
+/// Sets the battery charge limit configuration and clears any active one-time charge override.
+pub fn set_battery_charge_limit(device: &Device, config: BatteryChargeLimit) -> Result<()> {
+    debug!("Setting battery charge limit to {:?}", config);
+    let args = &[config.to_byte()];
     let response = device.send(Packet::new(cmd::SET_BATTERY_CARE, args))?;
     if !response.get_args().starts_with(args) {
         return Err(RazerError::ResponseMismatch);
     }
+    // Match Synapse behavior: clear one-time charge bit only if currently set,
+    // avoiding unnecessary 0x070f writes on models without one-time charge support.
+    if let Ok(OneTimeCharge::Enable) = get_one_time_charge(device) {
+        let _ = set_one_time_charge(device, OneTimeCharge::Disable);
+    }
     Ok(())
+}
+
+/// Gets the battery care mode (limits charging to extend battery life).
+pub fn get_battery_care(device: &Device) -> Result<BatteryCare> {
+    let limit = get_battery_charge_limit(device)?;
+    Ok(if limit.enabled {
+        BatteryCare::Enable
+    } else {
+        BatteryCare::Disable
+    })
+}
+
+/// Sets the battery care mode (limits charging to 80% to extend battery life).
+pub fn set_battery_care(device: &Device, mode: BatteryCare) -> Result<()> {
+    let config = match mode {
+        BatteryCare::Enable => BatteryChargeLimit {
+            enabled: true,
+            limit: BatteryChargeLimit::DEFAULT_LIMIT,
+        },
+        BatteryCare::Disable => BatteryChargeLimit::disabled(),
+    };
+    set_battery_charge_limit(device, config)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_update_flag_bit_preserves_other_bits() {
+        // Set one-time charge (0x04) while max fan (0x02) is already set
+        assert_eq!(update_flag_bit(0x02, 0x04, true), 0x06);
+        // Clear max fan (0x02) while preserving one-time charge (0x04)
+        assert_eq!(update_flag_bit(0x06, 0x02, false), 0x04);
+        // Clear one-time charge (0x04)
+        assert_eq!(update_flag_bit(0x04, 0x04, false), 0x00);
+    }
 }

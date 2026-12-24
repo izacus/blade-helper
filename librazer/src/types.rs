@@ -108,13 +108,99 @@ pub enum BatteryCare {
     Enable = 0xd0,
 }
 
+/// Configurable battery charge limit (Battery Health Optimizer).
+///
+/// Protocol encoding for command `0x0712`/`0x0792`:
+/// - Bit 7 (`0x80`): enabled (`1`) or disabled (`0`)
+/// - Bits 0-6 (`0x7f`): charge limit percentage (50–80 in 5% increments)
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct BatteryChargeLimit {
+    pub enabled: bool,
+    pub limit: u8,
+}
+
+impl BatteryChargeLimit {
+    pub const MIN_LIMIT: u8 = 50;
+    pub const MAX_LIMIT: u8 = 80;
+    pub const DEFAULT_LIMIT: u8 = 80;
+
+    /// Creates a new enabled battery charge limit (must be 50–80 in steps of 5).
+    pub fn enabled(limit: u8) -> Result<Self, RazerError> {
+        if !(Self::MIN_LIMIT..=Self::MAX_LIMIT).contains(&limit) || limit % 5 != 0 {
+            return Err(RazerError::PreconditionFailed(format!(
+                "Battery charge limit must be between {} and {} in steps of 5, got {}",
+                Self::MIN_LIMIT,
+                Self::MAX_LIMIT,
+                limit
+            )));
+        }
+        Ok(Self {
+            enabled: true,
+            limit,
+        })
+    }
+
+    /// Creates a disabled battery charge limit (charges to 100%).
+    pub const fn disabled() -> Self {
+        Self {
+            enabled: false,
+            limit: Self::DEFAULT_LIMIT,
+        }
+    }
+
+    /// Encodes into the single protocol byte for `0x0712`.
+    pub const fn to_byte(self) -> u8 {
+        if self.enabled {
+            0x80 | (self.limit & 0x7f)
+        } else {
+            self.limit & 0x7f
+        }
+    }
+}
+
+impl TryFrom<u8> for BatteryChargeLimit {
+    type Error = RazerError;
+
+    fn try_from(value: u8) -> Result<Self, Self::Error> {
+        let enabled = (value & 0x80) != 0;
+        let limit = value & 0x7f;
+        if !(1..=100).contains(&limit) {
+            return Err(RazerError::InvalidValue {
+                value,
+                type_name: "BatteryChargeLimit",
+            });
+        }
+        Ok(Self { enabled, limit })
+    }
+}
+
+/// One-time full charge override (temporarily charges to 100% while battery care is active).
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, EnumIter, ValueEnum)]
+pub enum OneTimeCharge {
+    Disable = 0x00,
+    Enable = 0x04,
+}
+
 impl_try_from_u8!(GpuBoost { 0 => Low, 1 => Medium, 2 => High });
 impl_try_from_u8!(PerfMode { 0 => Balanced, 2 => Performance, 4 => Custom, 5 => Silent });
 impl_try_from_u8!(FanMode { 0 => Auto, 1 => Manual });
 impl_try_from_u8!(CpuBoost { 0 => Low, 1 => Medium, 2 => High, 3 => Boost, 4 => Overclock });
 impl_try_from_u8!(LightsAlwaysOn { 0 => Disable, 3 => Enable });
-impl_try_from_u8!(BatteryCare { 0x50 => Disable, 0xd0 => Enable });
 impl_try_from_u8!(MaxFanSpeedMode { 0x00 => Disable, 0x02 => Enable });
+impl_try_from_u8!(OneTimeCharge { 0x00 => Disable, 0x04 => Enable });
+
+impl TryFrom<u8> for BatteryCare {
+    type Error = RazerError;
+
+    fn try_from(value: u8) -> Result<Self, Self::Error> {
+        let limit = BatteryChargeLimit::try_from(value)?;
+        if limit.enabled {
+            Ok(Self::Enable)
+        } else {
+            Ok(Self::Disable)
+        }
+    }
+}
 
 #[cfg(test)]
 mod tests {
@@ -168,7 +254,39 @@ mod tests {
     fn test_battery_care_try_from() {
         assert_eq!(BatteryCare::try_from(0x50).unwrap(), BatteryCare::Disable);
         assert_eq!(BatteryCare::try_from(0xd0).unwrap(), BatteryCare::Enable);
+        assert_eq!(BatteryCare::try_from(0xcb).unwrap(), BatteryCare::Enable);
+        assert_eq!(BatteryCare::try_from(0xb2).unwrap(), BatteryCare::Enable);
         assert!(BatteryCare::try_from(0x00).is_err());
+    }
+
+    #[test]
+    fn test_battery_charge_limit_roundtrip() {
+        assert_eq!(
+            BatteryChargeLimit::try_from(0x50).unwrap(),
+            BatteryChargeLimit {
+                enabled: false,
+                limit: 80
+            }
+        );
+        for pct in [50u8, 55, 60, 65, 70, 75, 80] {
+            let bcl = BatteryChargeLimit::enabled(pct).unwrap();
+            let byte = bcl.to_byte();
+            assert_eq!(byte, 0x80 | pct);
+            assert_eq!(BatteryChargeLimit::try_from(byte).unwrap(), bcl);
+        }
+        assert!(BatteryChargeLimit::enabled(45).is_err());
+        assert!(BatteryChargeLimit::enabled(85).is_err());
+        assert!(BatteryChargeLimit::enabled(73).is_err());
+        // Other models may report limits outside 50-80 (e.g. 90%)
+        assert_eq!(
+            BatteryChargeLimit::try_from(0x80 | 90).unwrap(),
+            BatteryChargeLimit {
+                enabled: true,
+                limit: 90
+            }
+        );
+        assert!(BatteryChargeLimit::try_from(0x00).is_err());
+        assert!(BatteryChargeLimit::try_from(0x7f).is_err());
     }
 
     #[test]
@@ -182,5 +300,18 @@ mod tests {
             MaxFanSpeedMode::Enable
         );
         assert!(MaxFanSpeedMode::try_from(0x01).is_err());
+    }
+
+    #[test]
+    fn test_one_time_charge_try_from() {
+        assert_eq!(
+            OneTimeCharge::try_from(0x00).unwrap(),
+            OneTimeCharge::Disable
+        );
+        assert_eq!(
+            OneTimeCharge::try_from(0x04).unwrap(),
+            OneTimeCharge::Enable
+        );
+        assert!(OneTimeCharge::try_from(0x02).is_err());
     }
 }

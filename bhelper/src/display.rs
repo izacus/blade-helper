@@ -84,13 +84,22 @@ pub fn print_status(device: &BladeDevice, state: &DeviceState) {
     }
 
     if let Some(care) = state.battery_care {
-        let status = format!("{:?}", care);
+        let colored_status = if care.enabled {
+            format!("Enable ({}%)", care.limit).green()
+        } else {
+            "Disable".normal()
+        };
+        println!("{} {}", "Battery Care:".dimmed(), colored_status);
+    }
+
+    if let Some(otc) = state.one_time_charge {
+        let status = format!("{:?}", otc);
         let colored_status = if status == "Enable" {
             status.green()
         } else {
             status.normal()
         };
-        println!("{} {}", "Battery Care:".dimmed(), colored_status);
+        println!("{} {}", "One-Time Charge:".dimmed(), colored_status);
     }
 
     if let Some(lights) = state.lights_always_on {

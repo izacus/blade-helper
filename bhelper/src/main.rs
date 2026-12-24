@@ -7,7 +7,7 @@ mod settings;
 
 use clap::Parser;
 use colored::*;
-use librazer::types::FanMode;
+use librazer::types::{BatteryCare, BatteryChargeLimit, FanMode};
 use log::debug;
 
 use cli::{Cli, Commands, ConfigCommand, FanCommand, SetCommand, SettingName};
@@ -74,6 +74,7 @@ fn cmd_get(setting: SettingName, json: bool) -> Result<()> {
         SettingName::Keyboard => ("Keyboard Brightness", Setting::KeyboardBrightness),
         SettingName::Logo => ("Logo Mode", Setting::LogoMode),
         SettingName::BatteryCare => ("Battery Care", Setting::BatteryCare),
+        SettingName::OneTimeCharge => ("One-Time Charge", Setting::OneTimeCharge),
         SettingName::LightsAlwaysOn => ("Lights Always On", Setting::LightsAlwaysOn),
     };
 
@@ -123,7 +124,19 @@ fn cmd_set(setting: SetCommand, json: bool) -> Result<()> {
             SettingValue::KeyboardBrightness(brightness),
         ),
         SetCommand::Logo { mode } => ("Logo Mode", SettingValue::LogoMode(mode)),
-        SetCommand::BatteryCare { mode } => ("Battery Care", SettingValue::BatteryCare(mode)),
+        SetCommand::BatteryCare { mode, limit } => {
+            let config = match mode {
+                BatteryCare::Enable => {
+                    BatteryChargeLimit::enabled(limit.unwrap_or(BatteryChargeLimit::DEFAULT_LIMIT))
+                        .map_err(crate::error::Error::Device)?
+                }
+                BatteryCare::Disable => BatteryChargeLimit::disabled(),
+            };
+            ("Battery Care", SettingValue::BatteryCare(config))
+        }
+        SetCommand::OneTimeCharge { mode } => {
+            ("One-Time Charge", SettingValue::OneTimeCharge(mode))
+        }
         SetCommand::LightsAlwaysOn { mode } => {
             ("Lights Always On", SettingValue::LightsAlwaysOn(mode))
         }

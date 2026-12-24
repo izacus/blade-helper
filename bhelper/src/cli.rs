@@ -1,7 +1,24 @@
 use clap::{Parser, Subcommand, ValueEnum};
 use librazer::types::{
-    BatteryCare, CpuBoost, GpuBoost, LightsAlwaysOn, LogoMode, MaxFanSpeedMode, PerfMode,
+    BatteryCare, BatteryChargeLimit, CpuBoost, GpuBoost, LightsAlwaysOn, LogoMode, MaxFanSpeedMode,
+    OneTimeCharge, PerfMode,
 };
+
+fn parse_charge_limit(s: &str) -> Result<u8, String> {
+    let val: u8 = s
+        .parse()
+        .map_err(|_| format!("Invalid percentage '{}': expected 50-80", s))?;
+    if !(BatteryChargeLimit::MIN_LIMIT..=BatteryChargeLimit::MAX_LIMIT).contains(&val)
+        || val % 5 != 0
+    {
+        return Err(format!(
+            "Charge limit must be between {} and {} in steps of 5 (e.g. 50, 55, ..., 80)",
+            BatteryChargeLimit::MIN_LIMIT,
+            BatteryChargeLimit::MAX_LIMIT
+        ));
+    }
+    Ok(val)
+}
 
 #[derive(Parser)]
 #[command(name = "blade_helper")]
@@ -87,10 +104,20 @@ pub enum SetCommand {
         mode: LogoMode,
     },
 
-    /// Enable or disable battery care mode
+    /// Enable or disable battery care mode (optional charge limit 50-80%)
     BatteryCare {
         #[arg(value_enum)]
         mode: BatteryCare,
+
+        /// Charge limit percentage when enabling (50-80 in steps of 5, default 80)
+        #[arg(short, long, value_parser = parse_charge_limit)]
+        limit: Option<u8>,
+    },
+
+    /// Enable or disable one-time full charge override
+    OneTimeCharge {
+        #[arg(value_enum)]
+        mode: OneTimeCharge,
     },
 
     /// Set lights always on mode
@@ -155,6 +182,8 @@ pub enum SettingName {
     Logo,
     /// Battery care mode
     BatteryCare,
+    /// One-time full charge override
+    OneTimeCharge,
     /// Lights always on mode
     LightsAlwaysOn,
 }
@@ -172,6 +201,50 @@ mod tests {
                 setting: SetCommand::Perf {
                     mode: PerfMode::Performance
                 }
+            }
+        ));
+    }
+
+    #[test]
+    fn test_parse_charge_limit() {
+        for pct in ["50", "55", "60", "65", "70", "75", "80"] {
+            assert_eq!(parse_charge_limit(pct).unwrap(), pct.parse::<u8>().unwrap());
+        }
+        assert!(parse_charge_limit("45").is_err());
+        assert!(parse_charge_limit("85").is_err());
+        assert!(parse_charge_limit("73").is_err());
+        assert!(parse_charge_limit("abc").is_err());
+    }
+
+    #[test]
+    fn test_cli_parse_battery_and_one_time_charge() {
+        let cli = Cli::try_parse_from(["bhelper", "set", "battery-care", "enable", "--limit", "75"])
+            .unwrap();
+        assert!(matches!(
+            cli.command,
+            Commands::Set {
+                setting: SetCommand::BatteryCare {
+                    mode: BatteryCare::Enable,
+                    limit: Some(75)
+                }
+            }
+        ));
+
+        let cli = Cli::try_parse_from(["bhelper", "set", "one-time-charge", "enable"]).unwrap();
+        assert!(matches!(
+            cli.command,
+            Commands::Set {
+                setting: SetCommand::OneTimeCharge {
+                    mode: OneTimeCharge::Enable
+                }
+            }
+        ));
+
+        let cli = Cli::try_parse_from(["bhelper", "get", "one-time-charge"]).unwrap();
+        assert!(matches!(
+            cli.command,
+            Commands::Get {
+                setting: SettingName::OneTimeCharge
             }
         ));
     }
