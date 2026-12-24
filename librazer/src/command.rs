@@ -3,7 +3,7 @@ use crate::error::{RazerError, Result};
 use crate::packet::Packet;
 use crate::types::{
     BatteryCare, BatteryChargeLimit, Cluster, CpuBoost, FanMode, FanZone, GpuBoost,
-    LightsAlwaysOn, LogoMode, MaxFanSpeedMode, OneTimeCharge, PerfMode, ThermalZone,
+    LightsAlwaysOn, LogoMode, MaxFanSpeedMode, OneTimeCharge, PerfMode, Rgb, ThermalZone,
 };
 use log::{debug, trace};
 
@@ -32,6 +32,8 @@ mod cmd {
     // Keyboard commands
     pub const SET_KBD_BRIGHTNESS: u16 = 0x0303;
     pub const GET_KBD_BRIGHTNESS: u16 = 0x0383;
+    pub const SET_MATRIX_EFFECT: u16 = 0x030a;
+    pub const SET_MATRIX_ROW: u16 = 0x030b;
 
     // Lights always on
     pub const SET_LIGHTS_ALWAYS_ON: u16 = 0x0004;
@@ -384,6 +386,64 @@ pub fn set_keyboard_brightness(device: &Device, brightness: u8) -> Result<()> {
     Ok(())
 }
 
+/// Number of keyboard LED matrix rows on Razer Blade laptops.
+pub const KBD_MATRIX_ROWS: u8 = 6;
+/// Number of keyboard LED matrix columns on Razer Blade laptops.
+pub const KBD_MATRIX_COLS: u8 = 16;
+
+fn build_matrix_row_args(row: u8, start_col: u8, colors: &[Rgb]) -> Result<Vec<u8>> {
+    if colors.is_empty() || (start_col as usize + colors.len()) > KBD_MATRIX_COLS as usize {
+        return Err(RazerError::PreconditionFailed(format!(
+            "Invalid column range: start_col={}, len={} (max {})",
+            start_col,
+            colors.len(),
+            KBD_MATRIX_COLS
+        )));
+    }
+    let end_col = start_col + (colors.len() as u8) - 1;
+    let mut args = Vec::with_capacity(4 + colors.len() * 3);
+    args.push(0xff);
+    args.push(row);
+    args.push(start_col);
+    args.push(end_col);
+    for c in colors {
+        args.push(c.r);
+        args.push(c.g);
+        args.push(c.b);
+    }
+    Ok(args)
+}
+
+/// Writes a single row of per-key RGB values to the keyboard LED matrix (`0x030b`).
+///
+/// Call [`commit_keyboard_frame`] after writing all rows to display the frame.
+pub fn set_keyboard_matrix_row(
+    device: &Device,
+    row: u8,
+    start_col: u8,
+    colors: &[Rgb],
+) -> Result<()> {
+    let args = build_matrix_row_args(row, start_col, colors)?;
+    device.send(Packet::new(cmd::SET_MATRIX_ROW, &args))?;
+    Ok(())
+}
+
+/// Commits the buffered custom per-key RGB frame to the keyboard (`0x030a`).
+pub fn commit_keyboard_frame(device: &Device) -> Result<()> {
+    device.send(Packet::new(cmd::SET_MATRIX_EFFECT, &[0x05, 0x00]))?;
+    Ok(())
+}
+
+/// Sets a solid static RGB color across all keys on the keyboard.
+pub fn set_keyboard_color(device: &Device, color: Rgb) -> Result<()> {
+    debug!("Setting keyboard RGB color to {}", color);
+    let row_colors = [color; KBD_MATRIX_COLS as usize];
+    for row in 0..KBD_MATRIX_ROWS {
+        set_keyboard_matrix_row(device, row, 0, &row_colors)?;
+    }
+    commit_keyboard_frame(device)
+}
+
 /// Gets whether lights stay on when the laptop is closed/sleeping.
 pub fn get_lights_always_on(device: &Device) -> Result<LightsAlwaysOn> {
     device
@@ -466,5 +526,26 @@ mod tests {
         assert_eq!(update_flag_bit(0x06, 0x02, false), 0x04);
         // Clear one-time charge (0x04)
         assert_eq!(update_flag_bit(0x04, 0x04, false), 0x00);
+    }
+
+    #[test]
+    fn test_build_matrix_row_args_full_row() {
+        let colors = [Rgb::new(0x40, 0x20, 0x10); KBD_MATRIX_COLS as usize];
+        let args = build_matrix_row_args(2, 0, &colors).unwrap();
+        assert_eq!(args.len(), 52);
+        assert_eq!(&args[0..4], &[0xff, 0x02, 0x00, 0x0f]);
+        assert_eq!(&args[4..7], &[0x40, 0x20, 0x10]);
+        assert_eq!(&args[49..52], &[0x40, 0x20, 0x10]);
+    }
+
+    #[test]
+    fn test_build_matrix_row_args_bounds() {
+        assert!(build_matrix_row_args(0, 0, &[]).is_err());
+        let too_many = [Rgb::new(0, 0, 0); 17];
+        assert!(build_matrix_row_args(0, 0, &too_many).is_err());
+        assert!(build_matrix_row_args(0, 15, &[Rgb::new(1, 2, 3), Rgb::new(4, 5, 6)]).is_err());
+        // Single LED at last column is valid
+        let single = build_matrix_row_args(5, 15, &[Rgb::new(1, 2, 3)]).unwrap();
+        assert_eq!(single, vec![0xff, 5, 15, 15, 1, 2, 3]);
     }
 }

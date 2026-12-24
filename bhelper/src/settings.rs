@@ -1,6 +1,6 @@
 use librazer::types::{
     BatteryChargeLimit, CpuBoost, FanMode, GpuBoost, LightsAlwaysOn, LogoMode, MaxFanSpeedMode,
-    OneTimeCharge, PerfMode,
+    OneTimeCharge, PerfMode, Rgb,
 };
 use serde::Serialize;
 
@@ -26,6 +26,7 @@ pub enum SettingValue {
     Fan { mode: FanMode, rpm: Option<u16> },
     MaxFanSpeed(MaxFanSpeedMode),
     KeyboardBrightness(u8),
+    KeyboardColor(Rgb),
     LogoMode(LogoMode),
     BatteryCare(BatteryChargeLimit),
     OneTimeCharge(OneTimeCharge),
@@ -120,6 +121,7 @@ impl std::fmt::Display for SettingValue {
             },
             SettingValue::MaxFanSpeed(mode) => write!(f, "{:?}", mode),
             SettingValue::KeyboardBrightness(b) => write!(f, "{}", b),
+            SettingValue::KeyboardColor(color) => write!(f, "{}", color),
             SettingValue::LogoMode(mode) => write!(f, "{:?}", mode),
             SettingValue::BatteryCare(care) => {
                 if care.enabled {
@@ -151,6 +153,10 @@ mod tests {
         assert_eq!(
             SettingValue::OneTimeCharge(OneTimeCharge::Enable).to_string(),
             "Enable"
+        );
+        assert_eq!(
+            SettingValue::KeyboardColor(Rgb::new(0x40, 0x00, 0xff)).to_string(),
+            "#4000ff"
         );
     }
 

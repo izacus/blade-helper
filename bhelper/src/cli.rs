@@ -1,7 +1,7 @@
 use clap::{Parser, Subcommand, ValueEnum};
 use librazer::types::{
     BatteryCare, BatteryChargeLimit, CpuBoost, GpuBoost, LightsAlwaysOn, LogoMode, MaxFanSpeedMode,
-    OneTimeCharge, PerfMode,
+    OneTimeCharge, PerfMode, Rgb,
 };
 
 fn parse_charge_limit(s: &str) -> Result<u8, String> {
@@ -96,6 +96,12 @@ pub enum SetCommand {
         /// Brightness level (0-255)
         #[arg(value_parser = clap::value_parser!(u8))]
         brightness: u8,
+    },
+
+    /// Set solid RGB color across the keyboard (e.g. ff0000 or #404040)
+    KeyboardColor {
+        /// Hex RGB color (RRGGBB or #RRGGBB)
+        color: Rgb,
     },
 
     /// Set lid logo mode
@@ -245,6 +251,23 @@ mod tests {
             cli.command,
             Commands::Get {
                 setting: SettingName::OneTimeCharge
+            }
+        ));
+    }
+
+    #[test]
+    fn test_cli_parse_keyboard_color() {
+        let cli = Cli::try_parse_from(["bhelper", "set", "keyboard-color", "#ff0080"]).unwrap();
+        assert!(matches!(
+            cli.command,
+            Commands::Set {
+                setting: SetCommand::KeyboardColor {
+                    color: Rgb {
+                        r: 0xff,
+                        g: 0x00,
+                        b: 0x80
+                    }
+                }
             }
         ));
     }

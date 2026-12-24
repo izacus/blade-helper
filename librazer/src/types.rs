@@ -181,6 +181,47 @@ pub enum OneTimeCharge {
     Enable = 0x04,
 }
 
+/// 24-bit RGB color value for keyboard lighting.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Rgb {
+    pub r: u8,
+    pub g: u8,
+    pub b: u8,
+}
+
+impl Rgb {
+    pub const fn new(r: u8, g: u8, b: u8) -> Self {
+        Self { r, g, b }
+    }
+}
+
+impl std::str::FromStr for Rgb {
+    type Err = String;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        let hex = s.strip_prefix('#').unwrap_or(s);
+        if hex.len() != 6 {
+            return Err(format!(
+                "Invalid hex color '{}': expected 6 hex digits (e.g. ff0000 or #ff0000)",
+                s
+            ));
+        }
+        let r = u8::from_str_radix(&hex[0..2], 16)
+            .map_err(|_| format!("Invalid red component in '{}'", s))?;
+        let g = u8::from_str_radix(&hex[2..4], 16)
+            .map_err(|_| format!("Invalid green component in '{}'", s))?;
+        let b = u8::from_str_radix(&hex[4..6], 16)
+            .map_err(|_| format!("Invalid blue component in '{}'", s))?;
+        Ok(Self { r, g, b })
+    }
+}
+
+impl std::fmt::Display for Rgb {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "#{:02x}{:02x}{:02x}", self.r, self.g, self.b)
+    }
+}
+
 impl_try_from_u8!(GpuBoost { 0 => Low, 1 => Medium, 2 => High });
 impl_try_from_u8!(PerfMode { 0 => Balanced, 2 => Performance, 4 => Custom, 5 => Silent });
 impl_try_from_u8!(FanMode { 0 => Auto, 1 => Manual });
@@ -287,6 +328,18 @@ mod tests {
         );
         assert!(BatteryChargeLimit::try_from(0x00).is_err());
         assert!(BatteryChargeLimit::try_from(0x7f).is_err());
+    }
+
+    #[test]
+    fn test_rgb_parse() {
+        assert_eq!("ff0080".parse::<Rgb>().unwrap(), Rgb::new(0xff, 0x00, 0x80));
+        assert_eq!(
+            "#404040".parse::<Rgb>().unwrap(),
+            Rgb::new(0x40, 0x40, 0x40)
+        );
+        assert_eq!(Rgb::new(0xff, 0x0a, 0x00).to_string(), "#ff0a00");
+        assert!("fff".parse::<Rgb>().is_err());
+        assert!("zzzzzz".parse::<Rgb>().is_err());
     }
 
     #[test]

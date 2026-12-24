@@ -123,6 +123,10 @@ fn cmd_set(setting: SetCommand, json: bool) -> Result<()> {
             "Keyboard Brightness",
             SettingValue::KeyboardBrightness(brightness),
         ),
+        SetCommand::KeyboardColor { color } => (
+            "Keyboard Color",
+            SettingValue::KeyboardColor(color),
+        ),
         SetCommand::Logo { mode } => ("Logo Mode", SettingValue::LogoMode(mode)),
         SetCommand::BatteryCare { mode, limit } => {
             let config = match mode {

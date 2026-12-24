@@ -258,6 +258,12 @@ impl BladeDevice {
                 }
                 command::set_keyboard_brightness(&self.inner, brightness)?;
             }
+            SettingValue::KeyboardColor(color) => {
+                if !self.supports("kbd-rgb") {
+                    return Err(Error::FeatureNotSupported("kbd-rgb".to_string()));
+                }
+                command::set_keyboard_color(&self.inner, color)?;
+            }
             SettingValue::LogoMode(mode) => {
                 if !self.supports("lid-logo") {
                     return Err(Error::FeatureNotSupported("lid-logo".to_string()));
