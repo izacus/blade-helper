@@ -42,6 +42,7 @@ pub const SUPPORTED: &[Descriptor] = &[
         features: &[
             feature::BATTERYCARE,
             feature::FAN,
+            feature::FNKEYROW,
             feature::KBDBACKLIGHT,
             feature::KBDRGB,
             feature::LIDLOGO,

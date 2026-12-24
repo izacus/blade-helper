@@ -181,6 +181,15 @@ pub enum OneTimeCharge {
     Enable = 0x04,
 }
 
+/// Primary behavior of the top function/multimedia key row (`0x0206`/`0x0286`).
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, EnumIter, ValueEnum)]
+pub enum FnKeyMode {
+    /// F1–F12 are primary; hold Fn for media/brightness controls
+    Function = 0x00,
+    /// Media/brightness controls are primary; hold Fn for F1–F12
+    Multimedia = 0x01,
+}
+
 /// 24-bit RGB color value for keyboard lighting.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Rgb {
@@ -229,6 +238,7 @@ impl_try_from_u8!(CpuBoost { 0 => Low, 1 => Medium, 2 => High, 3 => Boost, 4 => 
 impl_try_from_u8!(LightsAlwaysOn { 0 => Disable, 3 => Enable });
 impl_try_from_u8!(MaxFanSpeedMode { 0x00 => Disable, 0x02 => Enable });
 impl_try_from_u8!(OneTimeCharge { 0x00 => Disable, 0x04 => Enable });
+impl_try_from_u8!(FnKeyMode { 0x00 => Function, 0x01 => Multimedia });
 
 impl TryFrom<u8> for BatteryCare {
     type Error = RazerError;
@@ -366,5 +376,12 @@ mod tests {
             OneTimeCharge::Enable
         );
         assert!(OneTimeCharge::try_from(0x02).is_err());
+    }
+
+    #[test]
+    fn test_fn_key_mode_try_from() {
+        assert_eq!(FnKeyMode::try_from(0x00).unwrap(), FnKeyMode::Function);
+        assert_eq!(FnKeyMode::try_from(0x01).unwrap(), FnKeyMode::Multimedia);
+        assert!(FnKeyMode::try_from(0x02).is_err());
     }
 }

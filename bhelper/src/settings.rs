@@ -1,6 +1,6 @@
 use librazer::types::{
-    BatteryChargeLimit, CpuBoost, FanMode, GpuBoost, LightsAlwaysOn, LogoMode, MaxFanSpeedMode,
-    OneTimeCharge, PerfMode, Rgb,
+    BatteryChargeLimit, CpuBoost, FanMode, FnKeyMode, GpuBoost, LightsAlwaysOn, LogoMode,
+    MaxFanSpeedMode, OneTimeCharge, PerfMode, Rgb,
 };
 use serde::Serialize;
 
@@ -12,6 +12,7 @@ pub enum Setting {
     FanMode,
     MaxFanSpeed,
     KeyboardBrightness,
+    FnKeyMode,
     LogoMode,
     BatteryCare,
     OneTimeCharge,
@@ -27,6 +28,7 @@ pub enum SettingValue {
     MaxFanSpeed(MaxFanSpeedMode),
     KeyboardBrightness(u8),
     KeyboardColor(Rgb),
+    FnKeyMode(FnKeyMode),
     LogoMode(LogoMode),
     BatteryCare(BatteryChargeLimit),
     OneTimeCharge(OneTimeCharge),
@@ -43,6 +45,7 @@ pub struct DeviceState {
     pub fan_rpm_actual: Option<Vec<u16>>,
     pub max_fan_speed: Option<MaxFanSpeedMode>,
     pub keyboard_brightness: Option<u8>,
+    pub fn_key_mode: Option<FnKeyMode>,
     pub logo_mode: Option<LogoMode>,
     pub battery_care: Option<BatteryChargeLimit>,
     pub one_time_charge: Option<OneTimeCharge>,
@@ -59,6 +62,7 @@ pub struct JsonDeviceState {
     pub fan_rpm_actual: Option<Vec<u16>>,
     pub max_fan_speed: Option<String>,
     pub keyboard_brightness: Option<u8>,
+    pub fn_key_mode: Option<String>,
     pub logo_mode: Option<String>,
     pub battery_care: Option<String>,
     pub battery_charge_limit: Option<u8>,
@@ -77,6 +81,7 @@ impl From<&DeviceState> for JsonDeviceState {
             fan_rpm_actual: state.fan_rpm_actual.clone(),
             max_fan_speed: state.max_fan_speed.map(|m| format!("{:?}", m)),
             keyboard_brightness: state.keyboard_brightness,
+            fn_key_mode: state.fn_key_mode.map(|m| format!("{:?}", m)),
             logo_mode: state.logo_mode.map(|m| format!("{:?}", m)),
             battery_care: state.battery_care.map(|c| {
                 if c.enabled {
@@ -122,6 +127,7 @@ impl std::fmt::Display for SettingValue {
             SettingValue::MaxFanSpeed(mode) => write!(f, "{:?}", mode),
             SettingValue::KeyboardBrightness(b) => write!(f, "{}", b),
             SettingValue::KeyboardColor(color) => write!(f, "{}", color),
+            SettingValue::FnKeyMode(mode) => write!(f, "{:?}", mode),
             SettingValue::LogoMode(mode) => write!(f, "{:?}", mode),
             SettingValue::BatteryCare(care) => {
                 if care.enabled {
@@ -158,6 +164,10 @@ mod tests {
             SettingValue::KeyboardColor(Rgb::new(0x40, 0x00, 0xff)).to_string(),
             "#4000ff"
         );
+        assert_eq!(
+            SettingValue::FnKeyMode(FnKeyMode::Multimedia).to_string(),
+            "Multimedia"
+        );
     }
 
     #[test]
@@ -165,6 +175,7 @@ mod tests {
         let state = DeviceState {
             perf_mode: Some(PerfMode::Performance),
             fan_rpm_actual: Some(vec![3400, 3200]),
+            fn_key_mode: Some(FnKeyMode::Function),
             battery_care: Some(BatteryChargeLimit::enabled(65).unwrap()),
             one_time_charge: Some(OneTimeCharge::Enable),
             ..Default::default()
@@ -172,6 +183,7 @@ mod tests {
         let json = JsonDeviceState::from(&state);
         assert_eq!(json.perf_mode.as_deref(), Some("Performance"));
         assert_eq!(json.fan_rpm_actual, Some(vec![3400, 3200]));
+        assert_eq!(json.fn_key_mode.as_deref(), Some("Function"));
         assert_eq!(json.battery_care.as_deref(), Some("Enable"));
         assert_eq!(json.battery_charge_limit, Some(65));
         assert_eq!(json.one_time_charge.as_deref(), Some("Enable"));

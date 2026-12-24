@@ -2,7 +2,7 @@ use crate::device::Device;
 use crate::error::{RazerError, Result};
 use crate::packet::Packet;
 use crate::types::{
-    BatteryCare, BatteryChargeLimit, Cluster, CpuBoost, FanMode, FanZone, GpuBoost,
+    BatteryCare, BatteryChargeLimit, Cluster, CpuBoost, FanMode, FanZone, FnKeyMode, GpuBoost,
     LightsAlwaysOn, LogoMode, MaxFanSpeedMode, OneTimeCharge, PerfMode, Rgb, ThermalZone,
 };
 use log::{debug, trace};
@@ -30,6 +30,8 @@ mod cmd {
     pub const GET_LOGO_MODE: u16 = 0x0382;
 
     // Keyboard commands
+    pub const SET_FN_KEY_MODE: u16 = 0x0206;
+    pub const GET_FN_KEY_MODE: u16 = 0x0286;
     pub const SET_KBD_BRIGHTNESS: u16 = 0x0303;
     pub const GET_KBD_BRIGHTNESS: u16 = 0x0383;
     pub const SET_MATRIX_EFFECT: u16 = 0x030a;
@@ -364,6 +366,25 @@ pub fn set_logo_mode(device: &Device, mode: LogoMode) -> Result<()> {
     }
     set_logo_power(device, mode)?;
     Ok(())
+}
+
+/// Gets the primary mode of the function/multimedia key row (`0x0286`).
+pub fn get_fn_key_mode(device: &Device) -> Result<FnKeyMode> {
+    let response = device.send(Packet::new(cmd::GET_FN_KEY_MODE, &[0x00, 0x00]))?;
+    let args = response.get_args();
+    if args.len() < 2 {
+        return Err(RazerError::InvalidDataSize {
+            expected: 2,
+            actual: args.len(),
+        });
+    }
+    args[1].try_into()
+}
+
+/// Sets the primary mode of the function/multimedia key row (`0x0206`).
+pub fn set_fn_key_mode(device: &Device, mode: FnKeyMode) -> Result<()> {
+    debug!("Setting Fn key row mode to {:?}", mode);
+    send_command(device, cmd::SET_FN_KEY_MODE, &[0x00, mode as u8]).map(|_| ())
 }
 
 /// Gets the current keyboard backlight brightness (0-255).

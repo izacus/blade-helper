@@ -72,6 +72,7 @@ fn cmd_get(setting: SettingName, json: bool) -> Result<()> {
         SettingName::Fan => ("Fan", Setting::FanMode),
         SettingName::MaxFan => ("Max Fan Speed", Setting::MaxFanSpeed),
         SettingName::Keyboard => ("Keyboard Brightness", Setting::KeyboardBrightness),
+        SettingName::FnKey => ("Fn Key Row", Setting::FnKeyMode),
         SettingName::Logo => ("Logo Mode", Setting::LogoMode),
         SettingName::BatteryCare => ("Battery Care", Setting::BatteryCare),
         SettingName::OneTimeCharge => ("One-Time Charge", Setting::OneTimeCharge),
@@ -127,6 +128,7 @@ fn cmd_set(setting: SetCommand, json: bool) -> Result<()> {
             "Keyboard Color",
             SettingValue::KeyboardColor(color),
         ),
+        SetCommand::FnKey { mode } => ("Fn Key Row", SettingValue::FnKeyMode(mode)),
         SetCommand::Logo { mode } => ("Logo Mode", SettingValue::LogoMode(mode)),
         SetCommand::BatteryCare { mode, limit } => {
             let config = match mode {

@@ -145,6 +145,11 @@ impl BladeDevice {
             state.keyboard_brightness = command::get_keyboard_brightness(&self.inner).ok();
         }
 
+        // Function/multimedia key row mode
+        if self.supports("fn-key-row") {
+            state.fn_key_mode = command::get_fn_key_mode(&self.inner).ok();
+        }
+
         // Battery care & one-time charge
         if self.supports("battery-care") {
             state.battery_care = command::get_battery_charge_limit(&self.inner).ok();
@@ -200,6 +205,13 @@ impl BladeDevice {
                 }
                 let brightness = command::get_keyboard_brightness(&self.inner)?;
                 Ok(SettingValue::KeyboardBrightness(brightness))
+            }
+            Setting::FnKeyMode => {
+                if !self.supports("fn-key-row") {
+                    return Err(Error::FeatureNotSupported("fn-key-row".to_string()));
+                }
+                let mode = command::get_fn_key_mode(&self.inner)?;
+                Ok(SettingValue::FnKeyMode(mode))
             }
             Setting::LogoMode => {
                 if !self.supports("lid-logo") {
@@ -263,6 +275,12 @@ impl BladeDevice {
                     return Err(Error::FeatureNotSupported("kbd-rgb".to_string()));
                 }
                 command::set_keyboard_color(&self.inner, color)?;
+            }
+            SettingValue::FnKeyMode(mode) => {
+                if !self.supports("fn-key-row") {
+                    return Err(Error::FeatureNotSupported("fn-key-row".to_string()));
+                }
+                command::set_fn_key_mode(&self.inner, mode)?;
             }
             SettingValue::LogoMode(mode) => {
                 if !self.supports("lid-logo") {

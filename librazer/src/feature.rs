@@ -13,6 +13,8 @@ pub const LIGHTSALWAYSON: &str = "lights-always-on";
 pub const KBDBACKLIGHT: &str = "kbd-backlight";
 /// Feature name for per-key keyboard RGB control
 pub const KBDRGB: &str = "kbd-rgb";
+/// Feature name for function/multimedia primary key row switching
+pub const FNKEYROW: &str = "fn-key-row";
 /// Feature name for fan control
 pub const FAN: &str = "fan";
 /// Feature name for performance mode control
@@ -25,6 +27,7 @@ pub const ALL_FEATURES: &[&str] = &[
     LIGHTSALWAYSON,
     KBDBACKLIGHT,
     KBDRGB,
+    FNKEYROW,
     FAN,
     PERF,
 ];
@@ -69,6 +72,7 @@ mod tests {
         assert_eq!(LIGHTSALWAYSON, "lights-always-on");
         assert_eq!(KBDBACKLIGHT, "kbd-backlight");
         assert_eq!(KBDRGB, "kbd-rgb");
+        assert_eq!(FNKEYROW, "fn-key-row");
         assert_eq!(FAN, "fan");
         assert_eq!(PERF, "perf");
     }
@@ -80,9 +84,10 @@ mod tests {
         assert!(ALL_FEATURES.contains(&"lights-always-on"));
         assert!(ALL_FEATURES.contains(&"kbd-backlight"));
         assert!(ALL_FEATURES.contains(&"kbd-rgb"));
+        assert!(ALL_FEATURES.contains(&"fn-key-row"));
         assert!(ALL_FEATURES.contains(&"fan"));
         assert!(ALL_FEATURES.contains(&"perf"));
-        assert_eq!(ALL_FEATURES.len(), 7);
+        assert_eq!(ALL_FEATURES.len(), 8);
     }
 
     #[test]

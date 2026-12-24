@@ -79,6 +79,10 @@ pub fn print_status(device: &BladeDevice, state: &DeviceState) {
         println!("{} {} {}", "Keyboard:".dimmed(), brightness, bar);
     }
 
+    if let Some(fn_key) = state.fn_key_mode {
+        println!("{} {:?}", "Fn Key Row:".dimmed(), fn_key);
+    }
+
     if let Some(logo) = state.logo_mode {
         println!("{} {:?}", "Logo:".dimmed(), logo);
     }

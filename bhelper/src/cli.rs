@@ -1,7 +1,7 @@
 use clap::{Parser, Subcommand, ValueEnum};
 use librazer::types::{
-    BatteryCare, BatteryChargeLimit, CpuBoost, GpuBoost, LightsAlwaysOn, LogoMode, MaxFanSpeedMode,
-    OneTimeCharge, PerfMode, Rgb,
+    BatteryCare, BatteryChargeLimit, CpuBoost, FnKeyMode, GpuBoost, LightsAlwaysOn, LogoMode,
+    MaxFanSpeedMode, OneTimeCharge, PerfMode, Rgb,
 };
 
 fn parse_charge_limit(s: &str) -> Result<u8, String> {
@@ -104,6 +104,12 @@ pub enum SetCommand {
         color: Rgb,
     },
 
+    /// Set primary function/multimedia key row mode
+    FnKey {
+        #[arg(value_enum)]
+        mode: FnKeyMode,
+    },
+
     /// Set lid logo mode
     Logo {
         #[arg(value_enum)]
@@ -184,6 +190,8 @@ pub enum SettingName {
     MaxFan,
     /// Keyboard backlight brightness
     Keyboard,
+    /// Function/multimedia key row mode
+    FnKey,
     /// Lid logo mode
     Logo,
     /// Battery care mode
@@ -268,6 +276,27 @@ mod tests {
                         b: 0x80
                     }
                 }
+            }
+        ));
+    }
+
+    #[test]
+    fn test_cli_parse_fn_key() {
+        let cli = Cli::try_parse_from(["bhelper", "set", "fn-key", "multimedia"]).unwrap();
+        assert!(matches!(
+            cli.command,
+            Commands::Set {
+                setting: SetCommand::FnKey {
+                    mode: FnKeyMode::Multimedia
+                }
+            }
+        ));
+
+        let cli = Cli::try_parse_from(["bhelper", "get", "fn-key"]).unwrap();
+        assert!(matches!(
+            cli.command,
+            Commands::Get {
+                setting: SettingName::FnKey
             }
         ));
     }
