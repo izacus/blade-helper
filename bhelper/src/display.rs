@@ -62,6 +62,14 @@ pub fn print_status(device: &BladeDevice, state: &DeviceState) {
         }
     }
 
+    if let Some(rpms) = &state.fan_rpm_actual {
+        let formatted: Vec<String> = rpms
+            .iter()
+            .map(|r| r.to_string().cyan().to_string())
+            .collect();
+        println!("{} {} RPM", "Fan Speed:".dimmed(), formatted.join(" / "));
+    }
+
     if let Some(max_fan) = state.max_fan_speed {
         println!("{} {:?}", "Max Fan:".dimmed(), max_fan);
     }

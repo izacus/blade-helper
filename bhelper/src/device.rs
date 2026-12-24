@@ -126,6 +126,17 @@ impl BladeDevice {
             }
         }
 
+        // Actual fan speeds (if supported; handles single-fan and dual-fan laptops)
+        let mut rpms = Vec::new();
+        for zone in types::FanZone::ALL {
+            if let Ok(rpm) = command::get_fan_rpm_actual(&self.inner, zone) {
+                rpms.push(rpm);
+            }
+        }
+        if !rpms.is_empty() {
+            state.fan_rpm_actual = Some(rpms);
+        }
+
         // Max fan speed mode
         state.max_fan_speed = command::get_max_fan_speed_mode(&self.inner).ok();
 

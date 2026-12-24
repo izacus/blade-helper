@@ -36,6 +36,7 @@ pub struct DeviceState {
     pub cpu_boost: Option<CpuBoost>,
     pub gpu_boost: Option<GpuBoost>,
     pub fan_rpm: Option<u16>,
+    pub fan_rpm_actual: Option<Vec<u16>>,
     pub max_fan_speed: Option<MaxFanSpeedMode>,
     pub keyboard_brightness: Option<u8>,
     pub logo_mode: Option<LogoMode>,
@@ -50,6 +51,7 @@ pub struct JsonDeviceState {
     pub cpu_boost: Option<String>,
     pub gpu_boost: Option<String>,
     pub fan_rpm: Option<u16>,
+    pub fan_rpm_actual: Option<Vec<u16>>,
     pub max_fan_speed: Option<String>,
     pub keyboard_brightness: Option<u8>,
     pub logo_mode: Option<String>,
@@ -65,6 +67,7 @@ impl From<&DeviceState> for JsonDeviceState {
             cpu_boost: state.cpu_boost.map(|m| format!("{:?}", m)),
             gpu_boost: state.gpu_boost.map(|m| format!("{:?}", m)),
             fan_rpm: state.fan_rpm,
+            fan_rpm_actual: state.fan_rpm_actual.clone(),
             max_fan_speed: state.max_fan_speed.map(|m| format!("{:?}", m)),
             keyboard_brightness: state.keyboard_brightness,
             logo_mode: state.logo_mode.map(|m| format!("{:?}", m)),
@@ -118,9 +121,18 @@ mod tests {
     fn test_json_device_state_from() {
         let state = DeviceState {
             perf_mode: Some(PerfMode::Performance),
+            fan_rpm_actual: Some(vec![3400, 3200]),
             ..Default::default()
         };
         let json = JsonDeviceState::from(&state);
         assert_eq!(json.perf_mode.as_deref(), Some("Performance"));
+        assert_eq!(json.fan_rpm_actual, Some(vec![3400, 3200]));
+
+        // Single-fan laptop support
+        let single_fan = JsonDeviceState::from(&DeviceState {
+            fan_rpm_actual: Some(vec![2900]),
+            ..Default::default()
+        });
+        assert_eq!(single_fan.fan_rpm_actual, Some(vec![2900]));
     }
 }

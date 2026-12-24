@@ -18,6 +18,7 @@ mod cmd {
     // Fan commands
     pub const SET_FAN_RPM: u16 = 0x0d01;
     pub const GET_FAN_RPM: u16 = 0x0d81;
+    pub const GET_FAN_RPM_ACTUAL: u16 = 0x0d88;
     pub const SET_MAX_FAN_SPEED: u16 = 0x070f;
     pub const GET_MAX_FAN_SPEED: u16 = 0x078f;
 
@@ -181,6 +182,25 @@ pub fn get_fan_rpm(device: &Device, fan_zone: FanZone) -> Result<u16> {
         return Err(RazerError::ResponseMismatch);
     }
     Ok(response.get_args()[2] as u16 * 100)
+}
+
+/// Gets the current actual fan speed in RPM for the specified zone (`0x0d88`).
+pub fn get_fan_rpm_actual(device: &Device, fan_zone: FanZone) -> Result<u16> {
+    let response = device.send(Packet::new(
+        cmd::GET_FAN_RPM_ACTUAL,
+        &[0x01, fan_zone as u8, 0x00],
+    ))?;
+    let args = response.get_args();
+    if args.len() < 3 {
+        return Err(RazerError::InvalidDataSize {
+            expected: 3,
+            actual: args.len(),
+        });
+    }
+    if args[1] != fan_zone as u8 {
+        return Err(RazerError::ResponseMismatch);
+    }
+    Ok(args[2] as u16 * 100)
 }
 
 /// Enables or disables max fan speed mode. Requires Custom performance mode.
