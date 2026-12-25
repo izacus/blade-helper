@@ -24,13 +24,13 @@ global Theme {
 
     // Semantic & system accents (UI highlights follow Windows accent color)
     out property <color> accent-green: dark ? #44d62c : #1a8a1a;
-    out property <color> accent-blue: Palette.accent-background;
+    out property <color> accent: Palette.accent-background;
     out property <color> accent-red: dark ? #ff5c5c : #c42b1c;
     out property <color> accent-amber: dark ? #f5b041 : #c67d00;
 
     // Subtle active tile background tints
     out property <color> tint-green: dark ? #1e331b : #e6f6e6;
-    out property <color> tint-blue: Palette.accent-background.transparentize(dark ? 0.80 : 0.86);
+    out property <color> tint-accent: Palette.accent-background.transparentize(dark ? 0.80 : 0.86);
     out property <color> tint-red: dark ? #381e1e : #fdecea;
     out property <color> tint-amber: dark ? #362a19 : #fef4e5;
 
@@ -146,8 +146,8 @@ component PillButton inherits Rectangle {
     in property <string> accessible-name: root.label;
     in property <bool> active: false;
     in property <bool> enabled: true;
-    in property <color> active-border: Theme.accent-blue;
-    in property <color> active-fill: Theme.tint-blue;
+    in property <color> active-border: Theme.accent;
+    in property <color> active-fill: Theme.tint-accent;
     callback clicked();
 
     forward-focus: fs;
@@ -360,7 +360,7 @@ component BatteryLimitSlider inherits Rectangle {
         width: root.track-w * (Math.max(0, Math.min(100, root.battery-charge-pct)) / 100.0);
         height: 4px;
         border-radius: 2px;
-        background: root.enabled ? Theme.accent-blue : Theme.fg-disabled;
+        background: root.enabled ? Theme.accent : Theme.fg-disabled;
     }
 
     // Circular Fluent drag thumb positioned at the selected charge limit (50-80% or 100%)
@@ -380,7 +380,7 @@ component BatteryLimitSlider inherits Rectangle {
             x: (parent.width - self.width) / 2;
             y: (parent.height - self.height) / 2;
             border-radius: self.width / 2;
-            background: root.enabled ? Theme.accent-blue : Theme.fg-disabled;
+            background: root.enabled ? Theme.accent : Theme.fg-disabled;
         }
     }
 
@@ -691,8 +691,8 @@ export component MainWindow inherits Window {
                                 label: "Retry";
                                 width: 84px;
                                 active: true;
-                                active-border: Theme.accent-blue;
-                                active-fill: Theme.tint-blue;
+                                active-border: Theme.accent;
+                                active-fill: Theme.tint-accent;
                                 clicked => { root.refresh-clicked(); }
                             }
                         }
@@ -737,8 +737,8 @@ export component MainWindow inherits Window {
                                 icon-commands: "M 4 17 A 9 9 0 1 1 20 17 M 12 14 L 16 9 M 12 14 A 1.5 1.5 0 1 0 12 14.01";
                                 active: !root.on-battery && root.perf-mode-index == 0;
                                 default-selected: root.ac-profile-index == 0;
-                                active-color: Theme.accent-blue;
-                                active-tint: Theme.tint-blue;
+                                active-color: Theme.accent;
+                                active-tint: Theme.tint-accent;
                                 enabled: root.connected;
                                 clicked => {
                                     root.ac-profile-index = 0;
@@ -922,8 +922,8 @@ export component MainWindow inherits Window {
                                 icon-commands: "M 4 17 A 9 9 0 1 1 20 17 M 12 14 L 15 9";
                                 active: root.on-battery && root.perf-mode-index == 5;
                                 default-selected: root.battery-profile-index == 1;
-                                active-color: Theme.accent-blue;
-                                active-tint: Theme.tint-blue;
+                                active-color: Theme.accent;
+                                active-tint: Theme.tint-accent;
                                 enabled: root.connected;
                                 clicked => {
                                     root.battery-profile-index = 1;
@@ -955,8 +955,8 @@ export component MainWindow inherits Window {
                             PillButton {
                                 label: "Auto";
                                 active: !root.fan-manual && !root.max-fan-speed;
-                                active-border: Theme.accent-blue;
-                                active-fill: Theme.tint-blue;
+                                active-border: Theme.accent;
+                                active-fill: Theme.tint-accent;
                                 enabled: root.connected && (root.perf-mode-index == 0 || root.perf-mode-index == 5);
                                 clicked => {
                                     root.fan-manual = false;
@@ -967,8 +967,8 @@ export component MainWindow inherits Window {
                             PillButton {
                                 label: "Manual";
                                 active: root.fan-manual;
-                                active-border: Theme.accent-blue;
-                                active-fill: Theme.tint-blue;
+                                active-border: Theme.accent;
+                                active-fill: Theme.tint-accent;
                                 enabled: root.connected && (root.perf-mode-index == 0 || root.perf-mode-index == 5);
                                 clicked => {
                                     root.fan-manual = true;
@@ -1047,8 +1047,8 @@ export component MainWindow inherits Window {
                                 width: 82px;
                                 height: 26px;
                                 active: root.one-time-charge;
-                                active-border: Theme.accent-blue;
-                                active-fill: Theme.tint-blue;
+                                active-border: Theme.accent;
+                                active-fill: Theme.tint-accent;
                                 enabled: root.connected && root.battery-care-enabled;
                                 clicked => {
                                     root.one-time-charge = !root.one-time-charge;
@@ -1084,8 +1084,8 @@ export component MainWindow inherits Window {
                             PillButton {
                                 label: root.display-min-hz + "Hz";
                                 active: !root.display-drr-enabled && root.display-current-hz == root.display-min-hz;
-                                active-border: Theme.accent-blue;
-                                active-fill: Theme.tint-blue;
+                                active-border: Theme.accent;
+                                active-fill: Theme.tint-accent;
                                 clicked => {
                                     root.display-drr-enabled = false;
                                     root.display-current-hz = root.display-min-hz;
@@ -1096,8 +1096,8 @@ export component MainWindow inherits Window {
                             PillButton {
                                 label: root.display-max-hz + "Hz";
                                 active: !root.display-drr-enabled && root.display-current-hz == root.display-max-hz;
-                                active-border: Theme.accent-blue;
-                                active-fill: Theme.tint-blue;
+                                active-border: Theme.accent;
+                                active-fill: Theme.tint-accent;
                                 clicked => {
                                     root.display-drr-enabled = false;
                                     root.display-current-hz = root.display-max-hz;
@@ -1158,8 +1158,8 @@ export component MainWindow inherits Window {
                                 label: "F1–F12";
                                 accessible-name: "Top row primary: F1 to F12";
                                 active: root.fn-key-index == 0;
-                                active-border: Theme.accent-blue;
-                                active-fill: Theme.tint-blue;
+                                active-border: Theme.accent;
+                                active-fill: Theme.tint-accent;
                                 enabled: root.connected;
                                 clicked => { root.fn-key-index = 0; root.fn-key-selected(0); }
                             }
@@ -1167,8 +1167,8 @@ export component MainWindow inherits Window {
                                 label: "Media";
                                 accessible-name: "Top row primary: Media keys";
                                 active: root.fn-key-index == 1;
-                                active-border: Theme.accent-blue;
-                                active-fill: Theme.tint-blue;
+                                active-border: Theme.accent;
+                                active-fill: Theme.tint-accent;
                                 enabled: root.connected;
                                 clicked => { root.fn-key-index = 1; root.fn-key-selected(1); }
                             }
@@ -1213,7 +1213,7 @@ export component MainWindow inherits Window {
                                     Text {
                                         text: "Keyboard RGB (Windows Dynamic Lighting) ↗";
                                         font-size: 11.5px;
-                                        color: Theme.accent-blue;
+                                        color: Theme.accent;
                                         vertical-alignment: center;
                                     }
                                 }
@@ -1246,8 +1246,8 @@ export component MainWindow inherits Window {
                                 label: "Off";
                                 accessible-name: "Lid Logo: Off";
                                 active: root.logo-index == 0;
-                                active-border: Theme.accent-blue;
-                                active-fill: Theme.tint-blue;
+                                active-border: Theme.accent;
+                                active-fill: Theme.tint-accent;
                                 enabled: root.connected;
                                 clicked => { root.logo-index = 0; root.logo-selected(0); }
                             }
@@ -1255,8 +1255,8 @@ export component MainWindow inherits Window {
                                 label: "Static";
                                 accessible-name: "Lid Logo: Static";
                                 active: root.logo-index == 1;
-                                active-border: Theme.accent-green;
-                                active-fill: Theme.tint-green;
+                                active-border: Theme.accent;
+                                active-fill: Theme.tint-accent;
                                 enabled: root.connected;
                                 clicked => { root.logo-index = 1; root.logo-selected(1); }
                             }
@@ -1264,8 +1264,8 @@ export component MainWindow inherits Window {
                                 label: "Breathing";
                                 accessible-name: "Lid Logo: Breathing";
                                 active: root.logo-index == 2;
-                                active-border: Theme.accent-green;
-                                active-fill: Theme.tint-green;
+                                active-border: Theme.accent;
+                                active-fill: Theme.tint-accent;
                                 enabled: root.connected;
                                 clicked => { root.logo-index = 2; root.logo-selected(2); }
                             }
