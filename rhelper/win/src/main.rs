@@ -16,7 +16,7 @@ mod app {
     };
     use log::{debug, error, warn};
     use rhelper_core::{ipc, DaemonConfig, DeviceSnapshot, Request, Response};
-    use rhelper_win::battery_power::read_battery_power_text;
+    use rhelper_win::battery_power::read_battery_telemetry;
     use rhelper_win::capabilities::UiCapabilities;
     use slint::{CloseRequestResponse, ComponentHandle, SharedString, Timer, TimerMode};
     use std::cell::Cell;
@@ -321,7 +321,9 @@ mod app {
             ui.set_battery_charge_limit(care.limit as i32);
         }
         ui.set_one_time_charge(snap.one_time_charge == Some(OneTimeCharge::Enable));
-        ui.set_battery_power_text(SharedString::from(read_battery_power_text()));
+        let bat = read_battery_telemetry();
+        ui.set_battery_power_text(SharedString::from(bat.power_text));
+        ui.set_battery_charge_pct(bat.charge_percent.unwrap_or(0) as i32);
 
         if let Some(b) = snap.keyboard_brightness {
             ui.set_keyboard_brightness(b as i32);

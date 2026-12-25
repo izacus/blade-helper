@@ -58,10 +58,10 @@ All sections and individual controls are strictly capability-gated from the devi
 2. **Fan Control**:
    - `Auto`, `Manual`, and `Max Fan` pill buttons plus a live-preview RPM slider bounded by the device's EC-reported `fan_rpm_range` (`0x0d83`, e.g., 2300–5700 RPM).
 3. **Battery Health Optimizer** *(shown when supported)*:
-   - Native Fluent slider (50–80% in 5% steps, with the rightmost notch at 100% disabling battery health; keyboard-accessible via `Left`/`Right` arrows).
+   - Fluent-style slider whose blue track fill reflects the **current battery charge percentage** (0–100%), while the circular drag thumb sets the charge limit (50–80% in 5% steps; dragging to 100% at the right edge disables battery health; keyboard-accessible via `Left`/`Right` arrows).
    - Compact `100%` button at the right edge of the slider that toggles one-time 100% charge.
    - Gray status caption underneath reading `"One-time charge 100%"` whenever one-time charge is enabled.
-   - Right-aligned live charging/draining wattage readout (`+XX.X W` / `-XX.X W`, read via Windows ACPI `CallNtPowerInformation(SystemBatteryState)` with zero USB traffic), polled only while the popup is visible (at most once per second; currently 2.5s).
+   - Right-aligned live charging/draining wattage readout (`+XX.X W` / `-XX.X W`, read via Windows ACPI `CallNtPowerInformation(SystemBatteryState)` with zero USB traffic), hidden when unavailable and polled only while the popup is visible (at most once per second; currently 2.5s).
 4. **Laptop Keyboard** *(shown when supported)*:
    - Keyboard backlight brightness slider (0–100%) and right-aligned `FN-Lock` (`F1–F12` vs. `Media`) pill toggle.
 5. **Lighting** *(separate section, shown when lid logo is supported)*:

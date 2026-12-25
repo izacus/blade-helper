@@ -256,6 +256,126 @@ component SectionHeader inherits HorizontalLayout {
     }
 }
 
+// Fluent-style slider whose blue track fill shows current battery charge % (0-100%)
+// while the circular drag thumb controls the charge limit (50-80% in 5% steps, 100% = Off).
+component BatteryLimitSlider inherits Rectangle {
+    in-out property <bool> care-enabled: false;
+    in-out property <int> charge-limit: 80;
+    in property <int> battery-charge-pct: 0;
+    in property <bool> enabled: true;
+    callback committed(bool, int);
+
+    property <int> thumb-pct: root.care-enabled ? root.charge-limit : 100;
+    property <length> track-x: 9px;
+    property <length> track-w: Math.max(1px, root.width - 18px);
+
+    function apply-x(mx: length) {
+        let ratio = Math.max(0.0, Math.min(1.0, (mx - root.track-x) / root.track-w));
+        let raw = ratio * 100.0;
+        if (raw >= 90.0) {
+            root.care-enabled = false;
+        } else {
+            root.care-enabled = true;
+            root.charge-limit = Math.max(50, Math.min(80, Math.round(raw / 5.0) * 5));
+        }
+    }
+
+    forward-focus: fs;
+    height: 24px;
+    horizontal-stretch: 1;
+    background: transparent;
+
+    // Unfilled Fluent track
+    Rectangle {
+        x: root.track-x;
+        y: (parent.height - 4px) / 2;
+        width: root.track-w;
+        height: 4px;
+        border-radius: 2px;
+        background: Theme.dark ? #555555 : #b8bec6;
+    }
+
+    // Blue track fill showing current battery charge %
+    if root.battery-charge-pct > 0: Rectangle {
+        x: root.track-x;
+        y: (parent.height - 4px) / 2;
+        width: root.track-w * (Math.max(0, Math.min(100, root.battery-charge-pct)) / 100.0);
+        height: 4px;
+        border-radius: 2px;
+        background: root.enabled ? Theme.accent-blue : Theme.fg-disabled;
+    }
+
+    // Circular Fluent drag thumb positioned at the selected charge limit (50-80% or 100%)
+    Rectangle {
+        x: root.track-x + root.track-w * (root.thumb-pct / 100.0) - 9px;
+        y: (parent.height - 18px) / 2;
+        width: 18px;
+        height: 18px;
+        border-radius: 9px;
+        background: Theme.dark ? #454545 : #ffffff;
+        border-width: fs.has-focus ? 1.5px : 1px;
+        border-color: fs.has-focus ? Theme.focus-ring : Theme.border-default;
+
+        Rectangle {
+            width: touch.pressed ? 8px : (touch.has-hover ? 12px : 10px);
+            height: self.width;
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            border-radius: self.width / 2;
+            background: root.enabled ? Theme.accent-blue : Theme.fg-disabled;
+        }
+    }
+
+    fs := FocusScope {
+        enabled: root.enabled;
+        key-pressed(event) => {
+            if (event.text == Key.LeftArrow) {
+                if (!root.care-enabled) {
+                    root.care-enabled = true;
+                    root.charge-limit = 80;
+                } else if (root.charge-limit > 50) {
+                    root.charge-limit = root.charge-limit - 5;
+                }
+                root.committed(root.care-enabled, root.charge-limit);
+                return accept;
+            }
+            if (event.text == Key.RightArrow) {
+                if (root.care-enabled) {
+                    if (root.charge-limit < 80) {
+                        root.charge-limit = root.charge-limit + 5;
+                    } else {
+                        root.care-enabled = false;
+                    }
+                    root.committed(root.care-enabled, root.charge-limit);
+                }
+                return accept;
+            }
+            return reject;
+        }
+    }
+
+    touch := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: root.enabled ? pointer : default;
+        pointer-event(ev) => {
+            if (ev.button == PointerEventButton.left) {
+                if (ev.kind == PointerEventKind.down) {
+                    fs.focus();
+                    root.apply-x(self.mouse-x);
+                } else if (ev.kind == PointerEventKind.up) {
+                    root.apply-x(self.mouse-x);
+                    root.committed(root.care-enabled, root.charge-limit);
+                }
+            }
+        }
+        moved => {
+            if (self.pressed) {
+                root.apply-x(self.mouse-x);
+            }
+        }
+    }
+}
+
 export component MainWindow inherits Window {
     title: "RHelper";
     no-frame: true;
@@ -309,6 +429,7 @@ export component MainWindow inherits Window {
     in-out property <int> battery-charge-limit: 80;
     in-out property <bool> one-time-charge: false;
     in property <string> battery-power-text: "";
+    in property <int> battery-charge-pct: 0;
 
     // Keyboard & lighting
     in-out property <int> keyboard-brightness: 128;
@@ -651,31 +772,13 @@ export component MainWindow inherits Window {
                             spacing: 8px;
                             alignment: stretch;
 
-                            Slider {
-                                horizontal-stretch: 1;
-                                minimum: 50;
-                                maximum: 85;
-                                step: 5;
-                                value: root.battery-care-enabled ? root.battery-charge-limit : 85;
+                            BatteryLimitSlider {
+                                care-enabled <=> root.battery-care-enabled;
+                                charge-limit <=> root.battery-charge-limit;
+                                battery-charge-pct: root.battery-charge-pct;
                                 enabled: root.connected;
-                                changed(v) => {
-                                    let snapped = Math.round(v / 5) * 5;
-                                    if (snapped >= 85) {
-                                        root.battery-care-enabled = false;
-                                    } else {
-                                        root.battery-care-enabled = true;
-                                        root.battery-charge-limit = Math.max(50, Math.min(80, snapped));
-                                    }
-                                }
-                                released(v) => {
-                                    let snapped = Math.round(v / 5) * 5;
-                                    if (snapped >= 85) {
-                                        root.battery-care-enabled = false;
-                                    } else {
-                                        root.battery-care-enabled = true;
-                                        root.battery-charge-limit = Math.max(50, Math.min(80, snapped));
-                                    }
-                                    root.battery-care-changed(root.battery-care-enabled, root.battery-charge-limit);
+                                committed(enabled, limit) => {
+                                    root.battery-care-changed(enabled, limit);
                                 }
                             }
 

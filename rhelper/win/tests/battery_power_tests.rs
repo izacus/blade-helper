@@ -1,4 +1,6 @@
-use rhelper_win::battery_power::{format_battery_power_mw, BATTERY_UNKNOWN_RATE};
+use rhelper_win::battery_power::{
+    compute_battery_percent, format_battery_power_mw, BATTERY_UNKNOWN_RATE,
+};
 
 #[test]
 fn test_format_battery_power_charging_and_discharging() {
@@ -13,4 +15,14 @@ fn test_format_battery_power_charging_and_discharging() {
         ""
     );
     assert_eq!(format_battery_power_mw(10, true, false), "");
+}
+
+#[test]
+fn test_compute_battery_percent() {
+    assert_eq!(compute_battery_percent(0, 0), None);
+    assert_eq!(compute_battery_percent(0, 72000), Some(0));
+    assert_eq!(compute_battery_percent(36000, 72000), Some(50));
+    assert_eq!(compute_battery_percent(57600, 72000), Some(80));
+    // Clamps above 100% if firmware reports remaining > max
+    assert_eq!(compute_battery_percent(75000, 72000), Some(100));
 }

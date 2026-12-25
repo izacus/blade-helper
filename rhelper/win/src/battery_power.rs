@@ -1,6 +1,26 @@
 /// Sentinel value returned by Windows ACPI when battery rate is unknown (`0x8000_0000`).
 pub const BATTERY_UNKNOWN_RATE: i32 = i32::MIN;
 
+/// Live Windows ACPI battery telemetry (zero USB HID traffic).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct BatteryTelemetry {
+    /// Formatted charging/draining power (e.g. `"+28.4 W"` / `"-11.3 W"`), or `""` if unavailable/idle.
+    pub power_text: String,
+    /// Current battery charge percentage (`0..=100`), if a battery is present and capacity is valid.
+    pub charge_percent: Option<u8>,
+}
+
+/// Computes battery charge percentage (`0..=100`) from ACPI remaining and max capacity.
+pub fn compute_battery_percent(remaining_capacity: u32, max_capacity: u32) -> Option<u8> {
+    if max_capacity == 0 {
+        return None;
+    }
+    let pct = ((remaining_capacity as f64 / max_capacity as f64) * 100.0)
+        .round()
+        .clamp(0.0, 100.0) as u8;
+    Some(pct)
+}
+
 /// Formats a signed battery charge/discharge rate (in milliwatts) as a compact wattage string.
 ///
 /// - Charging: `"+24.5 W"`
@@ -25,10 +45,10 @@ pub fn format_battery_power_mw(rate_mw: i32, charging: bool, discharging: bool) 
     }
 }
 
-/// Reads the live battery charging/draining power in watts from Windows ACPI via
+/// Reads live battery charge percentage and charging/draining wattage from Windows ACPI via
 /// `CallNtPowerInformation(SystemBatteryState)` (zero USB HID traffic).
 #[cfg(windows)]
-pub fn read_battery_power_text() -> String {
+pub fn read_battery_telemetry() -> BatteryTelemetry {
     use std::mem::{size_of, zeroed};
     use std::ptr;
     use windows_sys::Win32::System::Power::{
@@ -45,17 +65,20 @@ pub fn read_battery_power_text() -> String {
             size_of::<SYSTEM_BATTERY_STATE>() as u32,
         );
         if status != 0 || state.BatteryPresent == 0 {
-            return String::new();
+            return BatteryTelemetry::default();
         }
-        format_battery_power_mw(
-            state.Rate as i32,
-            state.Charging != 0,
-            state.Discharging != 0,
-        )
+        BatteryTelemetry {
+            power_text: format_battery_power_mw(
+                state.Rate as i32,
+                state.Charging != 0,
+                state.Discharging != 0,
+            ),
+            charge_percent: compute_battery_percent(state.RemainingCapacity, state.MaxCapacity),
+        }
     }
 }
 
 #[cfg(not(windows))]
-pub fn read_battery_power_text() -> String {
-    String::new()
+pub fn read_battery_telemetry() -> BatteryTelemetry {
+    BatteryTelemetry::default()
 }
