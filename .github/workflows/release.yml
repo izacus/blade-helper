@@ -46,7 +46,9 @@ jobs:
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@stable
       - name: Install WiX Toolset v5
-        run: dotnet tool install --global wix --version 5.0.2
+        run: |
+          dotnet tool install --global wix --version 5.0.2
+          wix extension add -g WixToolset.Util.wixext/5.0.2
       - name: Build release binaries
         run: cargo build --release --locked --package bhelper --package bladehelper-daemon --package bladehelper-win
       - name: Build Windows MSI installer

@@ -57,7 +57,7 @@ if (-not (Test-Path $daemonExe) -or -not (Test-Path $winExe)) {
 
 $wix = Get-Command wix -ErrorAction SilentlyContinue
 if (-not $wix) {
-    throw "WiX Toolset v4+ ('wix') not found on PATH. Install via: dotnet tool install --global wix"
+    throw "WiX Toolset v5 ('wix') not found on PATH. Install via: dotnet tool install --global wix --version 5.0.2"
 }
 
 $outMsi = Join-Path $binDir "BladeHelper-$productVersion-x64.msi"
@@ -65,6 +65,7 @@ Write-Host "Building MSI -> $outMsi" -ForegroundColor Cyan
 
 & wix build $wxsPath `
     -arch x64 `
+    -ext WixToolset.Util.wixext `
     -d "ProductVersion=$productVersion" `
     -d "BinDir=$binDir" `
     -d "AssetsDir=$assetsDir" `
