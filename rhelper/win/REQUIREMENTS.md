@@ -85,3 +85,12 @@ Power efficiency is a **core design goal** of both `rhelper-daemon` and `rhelper
 2. **Zero Idle UI Activity**:
    - When the `rhelper-win` popup is hidden in the system tray, it must perform **zero** IPC/USB telemetry requests and minimize background timer wakeups (preferring event-driven wakeups for tray clicks, menu actions, and single-instance signals rather than tight polling loops).
    - Periodic telemetry refreshes run **only** while the popup window is actively visible.
+
+## Installation & Packaging (Windows MSI)
+
+1. **Per-Machine MSI Installer** (`rhelper/win/installer/rhelper.wxs`, packaged via `rhelper/win/installer/package-msi.ps1` using WiX v4+):
+   - Installs `rhelper-daemon.exe` and `rhelper-win.exe` side-by-side into `C:\Program Files\RHelper\`.
+   - Registers and starts `RHelperDaemon` ("Razer Helper Daemon") as an auto-start `LocalSystem` Windows Service (`--service`), and cleanly stops/removes it on upgrade or uninstall.
+   - Pre-creates `%ProgramData%\rhelper` for machine-wide configuration.
+   - Adds a Start Menu shortcut (`RHelper`) with `rhelper.ico` and registers `HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Run\RHelper` (`"C:\Program Files\RHelper\rhelper-win.exe" --minimized`) so the tray app launches automatically for all users on login.
+   - Supports clean in-place upgrades (`MajorUpgrade`).
