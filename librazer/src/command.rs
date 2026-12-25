@@ -52,6 +52,16 @@ mod cmd {
     pub const GET_BATTERY_CARE: u16 = 0x0792;
 }
 
+fn require_len(args: &[u8], expected: usize) -> Result<()> {
+    if args.len() < expected {
+        return Err(RazerError::InvalidDataSize {
+            expected,
+            actual: args.len(),
+        });
+    }
+    Ok(())
+}
+
 fn send_command(device: &Device, command: u16, args: &[u8]) -> Result<Packet> {
     trace!("Sending command 0x{:04X} with args {:02X?}", command, args);
     let response = device.send(Packet::new(command, args))?;
@@ -71,14 +81,21 @@ fn set_perf_mode_internal(device: &Device, perf_mode: PerfMode, fan_mode: FanMod
         )));
     }
 
-    ThermalZone::ALL.into_iter().try_for_each(|zone| {
-        send_command(
-            device,
-            cmd::SET_PERF_MODE,
-            &[0x01, zone as u8, perf_mode as u8, fan_mode as u8],
-        )
-        .map(|_| ())
-    })
+    send_command(
+        device,
+        cmd::SET_PERF_MODE,
+        &[0x01, ThermalZone::Zone1 as u8, perf_mode as u8, fan_mode as u8],
+    )?;
+
+    // Zone 2 (GPU) may not exist on single-zone / iGPU-only laptops
+    match send_command(
+        device,
+        cmd::SET_PERF_MODE,
+        &[0x01, ThermalZone::Zone2 as u8, perf_mode as u8, fan_mode as u8],
+    ) {
+        Ok(_) | Err(RazerError::CommandNotSupported) => Ok(()),
+        Err(e) => Err(e),
+    }
 }
 
 fn set_boost_internal(device: &Device, cluster: Cluster, boost: u8) -> Result<()> {
@@ -98,10 +115,12 @@ fn set_boost_internal(device: &Device, cluster: Cluster, boost: u8) -> Result<()
 
 fn get_boost_internal(device: &Device, cluster: Cluster) -> Result<u8> {
     let response = device.send(Packet::new(cmd::GET_BOOST, &[0, cluster as u8, 0]))?;
-    if response.get_args()[1] != cluster as u8 {
+    let args = response.get_args();
+    require_len(args, 3)?;
+    if args[1] != cluster as u8 {
         return Err(RazerError::ResponseMismatch);
     }
-    Ok(response.get_args()[2])
+    Ok(args[2])
 }
 
 /// Sets the laptop's performance mode (Silent, Balanced, or Custom).
@@ -112,29 +131,26 @@ pub fn set_perf_mode(device: &Device, perf_mode: PerfMode) -> Result<()> {
     set_perf_mode_internal(device, perf_mode, FanMode::Auto)
 }
 
+fn get_perf_mode_zone(device: &Device, zone: ThermalZone) -> Result<(PerfMode, FanMode)> {
+    let response = device.send(Packet::new(cmd::GET_PERF_MODE, &[0, zone as u8, 0, 0]))?;
+    let args = response.get_args();
+    require_len(args, 4)?;
+    Ok((PerfMode::try_from(args[2])?, FanMode::try_from(args[3])?))
+}
+
 /// Gets the current performance mode and fan mode.
 ///
-/// Queries both thermal zones and ensures they match.
+/// Queries Zone 1 and (if supported) Zone 2, ensuring they match on dual-zone laptops.
 pub fn get_perf_mode(device: &Device) -> Result<(PerfMode, FanMode)> {
-    let results: Vec<_> = ThermalZone::ALL
-        .into_iter()
-        .map(|zone| {
-            let response = device.send(Packet::new(cmd::GET_PERF_MODE, &[0, zone as u8, 0, 0]))?;
-            Ok((
-                PerfMode::try_from(response.get_args()[2])?,
-                FanMode::try_from(response.get_args()[3])?,
-            ))
-        })
-        .collect::<Result<Vec<_>>>()?;
-
-    if results[0] != results[1] {
-        return Err(RazerError::Other(format!(
+    let zone1 = get_perf_mode_zone(device, ThermalZone::Zone1)?;
+    match get_perf_mode_zone(device, ThermalZone::Zone2) {
+        Ok(zone2) if zone1 != zone2 => Err(RazerError::Other(format!(
             "Modes do not match between zones: {:?} vs {:?}",
-            results[0], results[1]
-        )));
+            zone1, zone2
+        ))),
+        Ok(_) | Err(RazerError::CommandNotSupported) => Ok(zone1),
+        Err(e) => Err(e),
     }
-
-    Ok(results[0])
 }
 
 /// Sets the CPU boost level. Requires Custom performance mode.
@@ -209,23 +225,32 @@ pub fn set_fan_rpm(device: &Device, rpm: u16) -> Result<()> {
         )));
     }
     debug!("Setting fan RPM to {}", rpm);
-    FanZone::ALL.into_iter().try_for_each(|zone| {
-        send_command(
-            device,
-            cmd::SET_FAN_RPM,
-            &[0x01, zone as u8, (rpm / 100) as u8],
-        )
-        .map(|_| ())
-    })
+    send_command(
+        device,
+        cmd::SET_FAN_RPM,
+        &[0x01, FanZone::Zone1 as u8, (rpm / 100) as u8],
+    )?;
+
+    // Zone 2 (GPU) may not exist on single-fan laptops
+    match send_command(
+        device,
+        cmd::SET_FAN_RPM,
+        &[0x01, FanZone::Zone2 as u8, (rpm / 100) as u8],
+    ) {
+        Ok(_) | Err(RazerError::CommandNotSupported) => Ok(()),
+        Err(e) => Err(e),
+    }
 }
 
 /// Gets the current target fan RPM for the specified zone.
 pub fn get_fan_rpm(device: &Device, fan_zone: FanZone) -> Result<u16> {
     let response = device.send(Packet::new(cmd::GET_FAN_RPM, &[0x01, fan_zone as u8, 0]))?;
-    if response.get_args()[1] != fan_zone as u8 {
+    let args = response.get_args();
+    require_len(args, 3)?;
+    if args[1] != fan_zone as u8 {
         return Err(RazerError::ResponseMismatch);
     }
-    Ok(response.get_args()[2] as u16 * 100)
+    Ok(args[2] as u16 * 100)
 }
 
 /// Gets the EC / device firmware version (`0x0087`).
@@ -375,10 +400,10 @@ fn set_logo_mode_internal(device: &Device, mode: LogoMode) -> Result<Packet> {
 }
 
 fn get_logo_power(device: &Device) -> Result<bool> {
-    match device
-        .send(Packet::new(cmd::GET_LOGO_POWER, &[1, 4, 0]))?
-        .get_args()[2]
-    {
+    let response = device.send(Packet::new(cmd::GET_LOGO_POWER, &[1, 4, 0]))?;
+    let args = response.get_args();
+    require_len(args, 3)?;
+    match args[2] {
         0 => Ok(false),
         1 => Ok(true),
         v => Err(RazerError::InvalidValue {
@@ -389,10 +414,10 @@ fn get_logo_power(device: &Device) -> Result<bool> {
 }
 
 fn get_logo_mode_internal(device: &Device) -> Result<LogoMode> {
-    match device
-        .send(Packet::new(cmd::GET_LOGO_MODE, &[1, 4, 0]))?
-        .get_args()[2]
-    {
+    let response = device.send(Packet::new(cmd::GET_LOGO_MODE, &[1, 4, 0]))?;
+    let args = response.get_args();
+    require_len(args, 3)?;
+    match args[2] {
         0 => Ok(LogoMode::Static),
         2 => Ok(LogoMode::Breathing),
         v => Err(RazerError::InvalidValue {
@@ -443,10 +468,12 @@ pub fn set_fn_key_mode(device: &Device, mode: FnKeyMode) -> Result<()> {
 /// Gets the current keyboard backlight brightness (0-255).
 pub fn get_keyboard_brightness(device: &Device) -> Result<u8> {
     let response = device.send(Packet::new(cmd::GET_KBD_BRIGHTNESS, &[1, 5, 0]))?;
-    if response.get_args()[1] != 5 {
+    let args = response.get_args();
+    require_len(args, 3)?;
+    if args[1] != 5 {
         return Err(RazerError::ResponseMismatch);
     }
-    Ok(response.get_args()[2])
+    Ok(args[2])
 }
 
 /// Sets the keyboard backlight brightness (0-255).
@@ -520,10 +547,10 @@ pub fn set_keyboard_color(device: &Device, color: Rgb) -> Result<()> {
 
 /// Gets whether lights stay on when the laptop is closed/sleeping.
 pub fn get_lights_always_on(device: &Device) -> Result<LightsAlwaysOn> {
-    device
-        .send(Packet::new(cmd::GET_LIGHTS_ALWAYS_ON, &[0, 0]))?
-        .get_args()[0]
-        .try_into()
+    let response = device.send(Packet::new(cmd::GET_LIGHTS_ALWAYS_ON, &[0, 0]))?;
+    let args = response.get_args();
+    require_len(args, 1)?;
+    args[0].try_into()
 }
 
 /// Sets whether lights stay on when the laptop is closed/sleeping.
@@ -605,6 +632,19 @@ pub fn set_battery_care(device: &Device, mode: BatteryCare) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_require_len() {
+        assert!(require_len(&[1, 2, 3], 3).is_ok());
+        assert!(require_len(&[1, 2, 3], 2).is_ok());
+        assert!(matches!(
+            require_len(&[1], 3),
+            Err(RazerError::InvalidDataSize {
+                expected: 3,
+                actual: 1
+            })
+        ));
+    }
 
     #[test]
     fn test_validate_fan_rpm() {
