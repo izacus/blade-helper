@@ -1,11 +1,11 @@
-# Razer Laptop Tools
+# BladeHelper & Razer Laptop Tools
 
-A cross-platform Rust toolkit and Synapse replacement for Razer Blade laptops, built around a shared USB HID library (`librazer`), a CLI (`bhelper`), and a lightweight Windows tray UI + background service (`bladehelper`).
+A cross-platform Rust toolkit and Synapse replacement for Razer Blade laptops, built around **BladeHelper** (a lightweight Windows tray UI + background service), **BHelper** (a cross-platform CLI), and **`librazer`** (a shared USB HID library).
 
 ## What's in this repository?
 
-- **`bladehelper-win` & `bladehelper-daemon`** — lightweight G-Helper-inspired Windows system-tray UI and event-driven background service (zero idle USB polling) with a per-machine Windows MSI installer
-- **`bhelper` (`blade-helper`)** — cross-platform CLI for managing Razer BIOS/EC settings and probing new laptops (`probe-device`)
+- **BladeHelper** (`bladehelper.exe` & `bladehelper-daemon.exe`) — lightweight G-Helper-inspired Windows system-tray UI and event-driven background service (zero idle USB polling) with a per-machine Windows MSI installer
+- **BHelper** (`bhelper`) — cross-platform CLI (Windows & Linux) for managing Razer BIOS/EC settings and probing new laptops (`probe-device`)
 - **`librazer`** — cross-platform Rust library for Razer laptop USB HID EC control
 
 ## Supported Laptops
@@ -32,27 +32,27 @@ Don't see your laptop? See [Adding Support for Your Laptop](#adding-support-for-
 
 ## BladeHelper (Windows Tray UI & Background Service)
 
-`bladehelper-win` + `bladehelper-daemon` provide a fast, battery-friendly replacement for Razer Synapse on Windows:
+`bladehelper.exe` + `bladehelper-daemon.exe` provide a fast, battery-friendly replacement for Razer Synapse on Windows:
 
 <p align="center">
   <img src="bladehelper/win/assets/screenshot.png" alt="BladeHelper Windows UI" width="380" />
 </p>
 
 ### Features
-- **Power-Efficient Event-Driven Daemon**: subscribes to Windows `GUID_ACDC_POWER_SOURCE` and suspend/resume notifications (zero idle USB HID polling, zero idle tray CPU wakeups) and automatically reconciles EC state on startup and after sleep, Modern Standby, or hibernate
+- **Power-Efficient Event-Driven Daemon**: subscribes to Windows `GUID_ACDC_POWER_SOURCE` and suspend/resume notifications (zero idle USB HID polling, zero idle tray CPU wakeups), logs to the Windows Application Event Log in service mode, and automatically reconciles EC state (including restoring Normal mode so hardware `Fn` hotkeys always work) on startup, resume, and shutdown
 - **Decoupled Plugged-In & On-Battery Profiles**: configure AC (`Silent`, `Balanced`, `Performance`, `Custom` with CPU/GPU boost) and Battery (`Battery Saver`, `Battery Balanced`) modes independently without forcing invalid EC states
 - **Fan Control**: Auto, Manual RPM (per-device EC limits), and Max Fan (in Custom mode)
-- **Battery Charge Limit**: Fluent slider whose blue track shows live battery charge % while the thumb sets the 50–80% / Off (100%) limit, plus a `Once: 100%` top-up button and live charging/draining wattage readout
+- **Battery Charge Limit**: Fluent slider whose accent-colored track shows live battery charge % while the thumb sets the 50–80% / Off (100%) limit, plus a `Once: 100%` top-up button and live charging/draining wattage readout
 - **Laptop Display**: switch between 60Hz and max refresh rate (e.g. 120Hz) and toggle Windows 11 Dynamic Refresh Rate (DRR) on supported internal panels
 - **Keyboard & Lighting**: backlight brightness, Top Row (`F1–F12` vs `Media`) switch, shortcut to Windows Dynamic Lighting, Lid Logo control (`Off`, `Static`, `Breathing`), and *"Disable lid logo on battery"* with automatic restore on AC
-- **Native Windows 11 Look & Feel**: automatic Light/Dark mode + Windows accent color, rounded flyout corners, capability-gated sections, full keyboard navigation & UIA accessibility, single-instance guard
+- **Native Windows 11 Look & Feel**: automatic Light/Dark mode + Windows accent color, draggable flyout with Per-Monitor V2 DPI scaling (100%–300%), rounded corners, capability-gated sections, full keyboard navigation & UIA accessibility, single-instance guard
 - **Secured Windows Service**: runs as `LocalSystem` with machine-wide config in `%ProgramData%\bladehelper\daemon.toml` (protected `SYSTEM` + `Administrators` ACL) and a hardened Medium-IL named pipe verifying `bladehelper.exe` peer processes
 
 See [bladehelper/win/REQUIREMENTS.md](bladehelper/win/REQUIREMENTS.md) for the full specification.
 
 ### Installing BladeHelper on Windows
 
-Download `BladeHelper-<version>-x64.msi` from [GitHub Releases](../../releases), or build locally with WiX Toolset v4+:
+Download `BladeHelper-<version>-x64.msi` from [GitHub Releases](../../releases), or build locally with WiX Toolset v5 (`dotnet tool install --global wix --version 5.0.2`):
 
 ```powershell
 .\bladehelper\win\installer\package-msi.ps1
@@ -60,7 +60,7 @@ Download `BladeHelper-<version>-x64.msi` from [GitHub Releases](../../releases),
 
 The MSI installs `bladehelper-daemon.exe` and `bladehelper.exe` to `C:\Program Files\BladeHelper\`, registers and starts `BladeHelperDaemon` as an automatic Windows Service, and adds an all-users login autostart entry (`--minimized`) plus Start Menu shortcut.
 
-## BHelper (`blade-helper` CLI)
+## BHelper (Cross-Platform CLI)
 
 `bhelper` is a cross-platform command-line interface (Windows & Linux) backed by `librazer`.
 
@@ -74,6 +74,8 @@ The MSI installs `bladehelper-daemon.exe` and `bladehelper.exe` to `C:\Program F
 - **Lights Always On**: Keep lighting active when on battery
 
 ### Installation
+
+Download prebuilt binaries (`bhelper-<version>-windows-x64.exe` or `bhelper-<version>-linux-amd64`) from [GitHub Releases](../../releases), or build from source:
 
 ```bash
 cargo install --path bhelper
@@ -94,7 +96,7 @@ Then unplug and replug your laptop (or reboot) for the rules to take effect.
 ### Usage
 
 ```
-blade-helper [OPTIONS] <COMMAND>
+bhelper [OPTIONS] <COMMAND>
 
 Commands:
   status        Show current device status (all settings)
@@ -116,53 +118,53 @@ Options:
 
 ```bash
 # Show all current settings
-blade-helper status
+bhelper status
 
 # Get device info
-blade-helper info
+bhelper info
 
 # Set performance mode
-blade-helper set perf silent
-blade-helper set perf custom
-blade-helper set cpu high
-blade-helper set gpu medium
+bhelper set perf silent
+bhelper set perf custom
+bhelper set cpu high
+bhelper set gpu medium
 
 # Set fan to manual at 3500 RPM (or separate CPU / GPU RPM) or auto
-blade-helper set fan manual 3500
-blade-helper set fan manual 3500 3000
-blade-helper set fan auto
-blade-helper set fan max enable
+bhelper set fan manual 3500
+bhelper set fan manual 3500 3000
+bhelper set fan auto
+bhelper set fan max enable
 
 # Set keyboard brightness (0-255), RGB color, and Fn key row
-blade-helper set keyboard 128
-blade-helper set keyboard-color "#404040"
-blade-helper set fn-key multimedia
+bhelper set keyboard 128
+bhelper set keyboard-color "#404040"
+bhelper set fn-key multimedia
 
 # Set lid logo mode (if supported)
-blade-helper set logo static
+bhelper set logo static
 
 # Battery charge limit (50..80 in steps of 5) and one-time charge
-blade-helper set battery-care enable --limit 75
-blade-helper set one-time-charge enable
+bhelper set battery-care enable --limit 75
+bhelper set one-time-charge enable
 
 # Check power source / charger
-blade-helper get charger
+bhelper get charger
 
 # Get JSON output
-blade-helper --json status
+bhelper --json status
 ```
 
 ## Adding Support for Your Laptop
 
-To request or add support for an unrecognized Razer Blade model, use `blade-helper probe-device`:
+To request or add support for an unrecognized Razer Blade model, use `bhelper probe-device`:
 
 1. Run the probe command on your Razer laptop (works on both Windows and Linux):
    ```bash
-   blade-helper probe-device
+   bhelper probe-device
    ```
-   This safely issues read-only EC queries to detect your USB PID, BIOS/DMI model number prefix, EC firmware version, fan RPM limits, and supported features, and prints a ready-to-paste Rust `Descriptor` snippet.
-2. [Open an issue](https://github.com/izacus/razer-laptop-tools/issues/new) in this repository with your laptop's exact model name and the full output of `blade-helper probe-device`.
-3. *(Optional, for contributors)* Paste the generated `Descriptor` into `SUPPORTED` in [librazer/src/descriptor.rs](librazer/src/descriptor.rs), verify its supported `perf_modes` and exit fallback modes (`exit_perf_mode_ac` / `exit_perf_mode_battery`) with `blade-helper info` and `blade-helper status`, and open a PR.
+   This safely issues read-only EC queries to detect your USB PID, BIOS/DMI model number prefix, EC firmware version, fan RPM limits, HID interfaces, and supported features, and prints a ready-to-paste Rust `Descriptor` snippet.
+2. [Open an issue](https://github.com/izacus/razer-laptop-tools/issues/new) in this repository with your laptop's exact model name and the full output of `bhelper probe-device`.
+3. *(Optional, for contributors)* Paste the generated `Descriptor` into `SUPPORTED` in [librazer/src/descriptor.rs](librazer/src/descriptor.rs), verify its supported `perf_modes` and exit fallback modes (`exit_perf_mode_ac` / `exit_perf_mode_battery`) with `bhelper info` and `bhelper status`, and open a PR.
 
 ## Reverse Engineering
 
