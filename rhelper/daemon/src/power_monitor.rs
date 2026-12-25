@@ -11,23 +11,33 @@ pub const PBT_APMRESUMESUSPEND: u32 = 0x0007;
 pub const PBT_APMRESUMEAUTOMATIC: u32 = 0x0012;
 pub const PBT_POWERSETTINGCHANGE: u32 = 0x8013;
 
-/// Returns `true` if a Windows power broadcast event should trigger an EC power-source check.
+/// Kind of OS power event delivered to the daemon.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PowerEventKind {
+    /// AC ↔ Battery power source changed.
+    PowerSourceChanged,
+    /// System resumed from sleep, Modern Standby, or hibernate.
+    SystemResumed,
+}
+
+/// Classifies a Windows power broadcast event into a [`PowerEventKind`].
 ///
 /// Explicitly ignores `PBT_APMSUSPEND` so we never wake USB right as the system enters sleep.
-pub fn should_trigger_power_check(event_type: u32) -> bool {
-    matches!(
-        event_type,
-        PBT_POWERSETTINGCHANGE | PBT_APMRESUMEAUTOMATIC | PBT_APMRESUMESUSPEND
-    )
+pub fn classify_power_event(event_type: u32) -> Option<PowerEventKind> {
+    match event_type {
+        PBT_POWERSETTINGCHANGE => Some(PowerEventKind::PowerSourceChanged),
+        PBT_APMRESUMEAUTOMATIC | PBT_APMRESUMESUSPEND => Some(PowerEventKind::SystemResumed),
+        _ => None,
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum MonitorSignal {
-    PowerEvent,
+    Event(PowerEventKind),
     Shutdown,
 }
 
-/// Event-driven power-source monitor.
+/// Event-driven power-source & suspend/hibernate/resume monitor.
 ///
 /// On Windows, registers for `GUID_ACDC_POWER_SOURCE` and suspend/resume callbacks via
 /// `PowerSettingRegisterNotification` / `PowerRegisterSuspendResumeNotification`, resulting
@@ -42,11 +52,14 @@ pub struct PowerMonitor {
 }
 
 impl PowerMonitor {
-    /// Starts monitoring power-source changes and invokes `on_check` once on startup and
-    /// whenever a power-source transition or resume-from-sleep occurs.
-    pub fn start<F>(shutdown: Arc<AtomicBool>, fallback_poll_ms: u64, on_check: F) -> Self
+    /// Starts monitoring power-source and sleep/hibernate resume events.
+    ///
+    /// Invokes `on_event(PowerEventKind::PowerSourceChanged)` once on startup and on every
+    /// AC ↔ Battery change, and `on_event(PowerEventKind::SystemResumed)` after waking from
+    /// sleep, Modern Standby, or hibernate so EC states and USB handles are cleanly restored.
+    pub fn start<F>(shutdown: Arc<AtomicBool>, fallback_poll_ms: u64, on_event: F) -> Self
     where
-        F: Fn() + Send + 'static,
+        F: Fn(PowerEventKind) + Send + 'static,
     {
         #[cfg(windows)]
         {
@@ -54,30 +67,42 @@ impl PowerMonitor {
             match win::register_notifications(tx.clone()) {
                 Ok(guard) => {
                     info!(
-                        "Power monitor active (event-driven via GUID_ACDC_POWER_SOURCE; zero idle polling)"
+                        "Power monitor active (event-driven via GUID_ACDC_POWER_SOURCE + suspend/resume; zero idle polling)"
                     );
                     let worker = thread::spawn(move || {
                         // Initial check on startup
-                        on_check();
+                        on_event(PowerEventKind::PowerSourceChanged);
                         while let Ok(sig) = rx.recv() {
                             match sig {
                                 MonitorSignal::Shutdown => break,
-                                MonitorSignal::PowerEvent => {
-                                    // Brief coalesce window: OS may fire multiple power events
-                                    // back-to-back and EC takes ~100ms to settle 0x078c
-                                    thread::sleep(Duration::from_millis(250));
+                                MonitorSignal::Event(mut kind) => {
+                                    // Coalesce burst events; give USB/EC extra time to settle after resume/hibernate
+                                    let settle_ms = match kind {
+                                        PowerEventKind::SystemResumed => 1000,
+                                        PowerEventKind::PowerSourceChanged => 250,
+                                    };
+                                    thread::sleep(Duration::from_millis(settle_ms));
                                     let mut stop = false;
                                     while let Ok(extra) = rx.try_recv() {
-                                        if extra == MonitorSignal::Shutdown {
-                                            stop = true;
-                                            break;
+                                        match extra {
+                                            MonitorSignal::Shutdown => {
+                                                stop = true;
+                                                break;
+                                            }
+                                            MonitorSignal::Event(PowerEventKind::SystemResumed) => {
+                                                // Promote to SystemResumed if resume arrived in the same burst
+                                                kind = PowerEventKind::SystemResumed;
+                                            }
+                                            MonitorSignal::Event(
+                                                PowerEventKind::PowerSourceChanged,
+                                            ) => {}
                                         }
                                     }
                                     if stop || shutdown.load(Ordering::Relaxed) {
                                         break;
                                     }
-                                    debug!("Power event received; checking EC power source");
-                                    on_check();
+                                    debug!("Dispatching power event: {:?}", kind);
+                                    on_event(kind);
                                 }
                             }
                         }
@@ -102,7 +127,7 @@ impl PowerMonitor {
         let poll_ms = fallback_poll_ms.max(500);
         let worker = thread::spawn(move || {
             while !shutdown.load(Ordering::Relaxed) {
-                on_check();
+                on_event(PowerEventKind::PowerSourceChanged);
                 thread::sleep(Duration::from_millis(poll_ms));
             }
         });
@@ -153,7 +178,7 @@ impl Drop for PowerMonitor {
 
 #[cfg(windows)]
 mod win {
-    use super::{should_trigger_power_check, MonitorSignal};
+    use super::{classify_power_event, MonitorSignal};
     use std::ffi::c_void;
     use std::ptr;
     use std::sync::mpsc::Sender;
@@ -200,9 +225,11 @@ mod win {
         event_type: u32,
         _setting: *const c_void,
     ) -> u32 {
-        if !context.is_null() && should_trigger_power_check(event_type) {
-            let tx = &*(context as *const Sender<MonitorSignal>);
-            let _ = tx.send(MonitorSignal::PowerEvent);
+        if !context.is_null() {
+            if let Some(kind) = classify_power_event(event_type) {
+                let tx = &*(context as *const Sender<MonitorSignal>);
+                let _ = tx.send(MonitorSignal::Event(kind));
+            }
         }
         ERROR_SUCCESS
     }

@@ -4,7 +4,7 @@ use clap::{Parser, Subcommand};
 use log::{error, info, warn};
 use rhelper_core::{ipc, DaemonConfig};
 use rhelper_daemon::controller::DeviceController;
-use rhelper_daemon::power_monitor::PowerMonitor;
+use rhelper_daemon::power_monitor::{PowerEventKind, PowerMonitor};
 use std::sync::{
     atomic::{AtomicBool, Ordering},
     Arc, Mutex,
@@ -104,11 +104,14 @@ pub(crate) fn run_daemon_loop(shutdown: Arc<AtomicBool>) {
     let poll_ms = config.poll_interval_ms.max(500);
     let controller = Arc::new(Mutex::new(DeviceController::new(config)));
 
-    // Event-driven power-source monitor (zero idle USB polling on Windows; fallback elsewhere)
+    // Event-driven power-source & suspend/hibernate monitor (zero idle USB polling on Windows)
     let poll_ctrl = controller.clone();
-    let power_monitor = PowerMonitor::start(shutdown.clone(), poll_ms, move || {
+    let power_monitor = PowerMonitor::start(shutdown.clone(), poll_ms, move |kind| {
         if let Ok(mut ctrl) = poll_ctrl.lock() {
-            ctrl.poll_power_source();
+            match kind {
+                PowerEventKind::PowerSourceChanged => ctrl.poll_power_source(),
+                PowerEventKind::SystemResumed => ctrl.handle_system_resume(),
+            }
         }
     });
 

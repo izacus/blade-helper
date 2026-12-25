@@ -76,7 +76,8 @@ Power efficiency is a **core design goal** of both `rhelper-daemon` and `rhelper
 
 1. **Event-Driven Power Monitoring (Zero Idle USB Polling)**:
    - `rhelper-daemon` must **not** continuously poll the USB HID EC on a timer to detect AC ↔ Battery changes.
-   - On Windows, it must subscribe to OS power-source change notifications (`GUID_ACDC_POWER_SOURCE` via `PowerSettingRegisterNotification` with `DEVICE_NOTIFY_CALLBACK`, plus suspend/resume notifications), querying the EC only on startup, on actual OS power transitions, and on explicit IPC requests from the UI.
+   - On Windows, it must subscribe to OS power-source change notifications (`GUID_ACDC_POWER_SOURCE` via `PowerSettingRegisterNotification` with `DEVICE_NOTIFY_CALLBACK`, plus suspend/resume notifications via `PowerRegisterSuspendResumeNotification`), querying the EC only on startup, on actual OS power transitions, on resume from sleep/Modern Standby/hibernate, and on explicit IPC requests from the UI.
+   - On wakeup from sleep, Modern Standby, or hibernate, `rhelper-daemon` must drop any stale USB HID handle, reconnect, and re-apply configured EC states (performance mode for the current power state and lid logo state) even if the power source did not change across sleep.
    - Polling is permitted only as a fallback if OS power-notification registration fails.
 2. **Zero Idle UI Activity**:
    - When the `rhelper-win` popup is hidden in the system tray, it must perform **zero** IPC/USB telemetry requests and minimize background timer wakeups (preferring event-driven wakeups for tray clicks, menu actions, and single-instance signals rather than tight polling loops).

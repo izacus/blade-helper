@@ -1,6 +1,9 @@
 use librazer::types::{LogoMode, PerfMode, PowerSource};
 use rhelper_core::DaemonConfig;
-use rhelper_daemon::controller::{lid_logo_action_for_transition, target_mode_for_transition};
+use rhelper_daemon::controller::{
+    lid_logo_action_for_resume, lid_logo_action_for_transition, target_mode_for_resume,
+    target_mode_for_transition,
+};
 
 #[test]
 fn test_target_mode_for_transition() {
@@ -113,6 +116,64 @@ fn test_lid_logo_action_for_transition() {
             Some(LogoMode::Breathing),
             &cfg,
         ),
+        None
+    );
+}
+
+#[test]
+fn test_target_mode_for_resume() {
+    let cfg = DaemonConfig {
+        auto_switch_power_profile: true,
+        ac_perf_mode: PerfMode::Performance,
+        battery_perf_mode: PerfMode::BatteryBalanced,
+        ..DaemonConfig::default()
+    };
+
+    assert_eq!(
+        target_mode_for_resume(PowerSource::UsbC, &cfg),
+        Some(PerfMode::Performance)
+    );
+    assert_eq!(
+        target_mode_for_resume(PowerSource::Battery, &cfg),
+        Some(PerfMode::BatteryBalanced)
+    );
+
+    let disabled = DaemonConfig {
+        auto_switch_power_profile: false,
+        ..cfg
+    };
+    assert_eq!(target_mode_for_resume(PowerSource::UsbC, &disabled), None);
+}
+
+#[test]
+fn test_lid_logo_action_for_resume() {
+    let cfg_battery = DaemonConfig {
+        disable_lid_logo_on_battery: true,
+        saved_lid_logo_mode: Some(LogoMode::Breathing),
+        ..DaemonConfig::default()
+    };
+
+    // Resumed on battery after hibernate reset lid logo to Static -> force back Off, keep Breathing saved
+    let on_bat =
+        lid_logo_action_for_resume(PowerSource::Battery, Some(LogoMode::Static), &cfg_battery)
+            .unwrap();
+    assert_eq!(on_bat.set_mode, Some(LogoMode::Off));
+    assert_eq!(on_bat.next_saved_mode, Some(LogoMode::Breathing));
+
+    // Resumed on AC (plugged in while hibernated) -> restore Breathing and clear saved mode
+    let on_ac =
+        lid_logo_action_for_resume(PowerSource::UsbC, Some(LogoMode::Off), &cfg_battery).unwrap();
+    assert_eq!(on_ac.set_mode, Some(LogoMode::Breathing));
+    assert_eq!(on_ac.next_saved_mode, None);
+
+    // Resumed on AC with nothing saved -> no action
+    let cfg_clean = DaemonConfig {
+        disable_lid_logo_on_battery: true,
+        saved_lid_logo_mode: None,
+        ..DaemonConfig::default()
+    };
+    assert_eq!(
+        lid_logo_action_for_resume(PowerSource::UsbC, Some(LogoMode::Static), &cfg_clean),
         None
     );
 }

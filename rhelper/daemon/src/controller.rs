@@ -74,6 +74,47 @@ pub fn target_mode_for_transition(
     }
 }
 
+/// Returns the performance mode to restore after waking from sleep/hibernate, regardless
+/// of whether the power source changed while suspended (since EC state may reset across sleep).
+pub fn target_mode_for_resume(current: PowerSource, config: &DaemonConfig) -> Option<PerfMode> {
+    if !config.auto_switch_power_profile {
+        return None;
+    }
+    if current == PowerSource::Battery {
+        Some(config.battery_perf_mode)
+    } else {
+        Some(config.ac_perf_mode)
+    }
+}
+
+/// Computes the lid logo reconciliation action after waking from sleep/hibernate.
+pub fn lid_logo_action_for_resume(
+    current: PowerSource,
+    current_logo: Option<LogoMode>,
+    config: &DaemonConfig,
+) -> Option<LidLogoAction> {
+    if !config.disable_lid_logo_on_battery {
+        return None;
+    }
+    if current == PowerSource::Battery {
+        let saved = config.saved_lid_logo_mode.or(current_logo);
+        let set_mode = if current_logo == Some(LogoMode::Off) {
+            None
+        } else {
+            Some(LogoMode::Off)
+        };
+        Some(LidLogoAction {
+            set_mode,
+            next_saved_mode: saved,
+        })
+    } else {
+        config.saved_lid_logo_mode.map(|prev| LidLogoAction {
+            set_mode: Some(prev),
+            next_saved_mode: None,
+        })
+    }
+}
+
 pub struct DeviceController {
     device: Option<Device>,
     model_override: Option<String>,
@@ -159,7 +200,7 @@ impl DeviceController {
             .contains(&feat)
     }
 
-    /// Polls power source (`0x078c`) and switches performance mode on AC ↔ Battery transitions.
+    /// Polls power source (`0x078c`) and switches performance mode / lid logo on AC ↔ Battery transitions.
     pub fn poll_power_source(&mut self) {
         if !self.try_connect() {
             return;
@@ -171,7 +212,11 @@ impl DeviceController {
         let current = match command::get_power_source(dev) {
             Ok(p) => p,
             Err(e) => {
-                debug!("Power source poll failed: {}", e);
+                debug!(
+                    "Power source read failed ({}); dropping stale HID handle",
+                    e
+                );
+                self.device = None;
                 return;
             }
         };
@@ -212,6 +257,65 @@ impl DeviceController {
                     self.config.saved_lid_logo_mode = action.next_saved_mode;
                     if let Err(e) = self.config.save() {
                         warn!("Failed to persist saved lid logo mode: {}", e);
+                    }
+                }
+            }
+        }
+        self.last_power_source = Some(current);
+    }
+
+    /// Reconnects to the USB HID device and restores configured EC states (performance mode
+    /// and lid logo) after waking from sleep, Modern Standby, or hibernate.
+    pub fn handle_system_resume(&mut self) {
+        info!("System resumed from sleep/hibernate; reconnecting and restoring EC state");
+        // Drop potentially stale USB HID handle across sleep/hibernate
+        self.device = None;
+        if !self.try_connect() {
+            warn!("Razer laptop not ready yet after resume");
+            return;
+        }
+        let dev = match self.device.as_ref() {
+            Some(d) => d,
+            None => return,
+        };
+        let current = match command::get_power_source(dev) {
+            Ok(p) => p,
+            Err(e) => {
+                warn!("Failed to read power source after resume: {}", e);
+                self.device = None;
+                return;
+            }
+        };
+
+        if let Some(target_mode) = target_mode_for_resume(current, &self.config) {
+            info!(
+                "Restoring perf mode {:?} after resume (power_source={:?})",
+                target_mode, current
+            );
+            if let Err(e) = command::set_perf_mode(dev, target_mode) {
+                warn!(
+                    "Failed to restore perf mode {:?} after resume: {}",
+                    target_mode, e
+                );
+            }
+        }
+
+        if self.supports(dev, "lid-logo") {
+            let current_logo = command::get_logo_mode(dev).ok();
+            if let Some(action) = lid_logo_action_for_resume(current, current_logo, &self.config) {
+                if let Some(mode) = action.set_mode {
+                    info!(
+                        "Restoring lid logo {:?} after resume (power_source={:?})",
+                        mode, current
+                    );
+                    if let Err(e) = command::set_logo_mode(dev, mode) {
+                        warn!("Failed to restore lid logo {:?} after resume: {}", mode, e);
+                    }
+                }
+                if self.config.saved_lid_logo_mode != action.next_saved_mode {
+                    self.config.saved_lid_logo_mode = action.next_saved_mode;
+                    if let Err(e) = self.config.save() {
+                        warn!("Failed to persist saved lid logo mode after resume: {}", e);
                     }
                 }
             }

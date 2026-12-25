@@ -1,19 +1,28 @@
 use rhelper_daemon::power_monitor::{
-    should_trigger_power_check, PowerMonitor, PBT_APMRESUMEAUTOMATIC, PBT_APMRESUMESUSPEND,
-    PBT_APMSUSPEND, PBT_POWERSETTINGCHANGE,
+    classify_power_event, PowerEventKind, PowerMonitor, PBT_APMRESUMEAUTOMATIC,
+    PBT_APMRESUMESUSPEND, PBT_APMSUSPEND, PBT_POWERSETTINGCHANGE,
 };
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
 #[test]
-fn test_should_trigger_power_check_filters_events() {
-    assert!(should_trigger_power_check(PBT_POWERSETTINGCHANGE));
-    assert!(should_trigger_power_check(PBT_APMRESUMEAUTOMATIC));
-    assert!(should_trigger_power_check(PBT_APMRESUMESUSPEND));
-    // Must not wake USB when entering suspend
-    assert!(!should_trigger_power_check(PBT_APMSUSPEND));
-    assert!(!should_trigger_power_check(0));
+fn test_classify_power_event_filters_and_distinguishes_resume() {
+    assert_eq!(
+        classify_power_event(PBT_POWERSETTINGCHANGE),
+        Some(PowerEventKind::PowerSourceChanged)
+    );
+    assert_eq!(
+        classify_power_event(PBT_APMRESUMEAUTOMATIC),
+        Some(PowerEventKind::SystemResumed)
+    );
+    assert_eq!(
+        classify_power_event(PBT_APMRESUMESUSPEND),
+        Some(PowerEventKind::SystemResumed)
+    );
+    // Must not wake USB when entering suspend/hibernate
+    assert_eq!(classify_power_event(PBT_APMSUSPEND), None);
+    assert_eq!(classify_power_event(0), None);
 }
 
 #[cfg(windows)]
@@ -23,7 +32,7 @@ fn test_windows_power_monitor_registers_event_driven_and_stops_cleanly() {
     let calls = Arc::new(AtomicUsize::new(0));
     let calls_cb = calls.clone();
 
-    let monitor = PowerMonitor::start(shutdown.clone(), 2000, move || {
+    let monitor = PowerMonitor::start(shutdown.clone(), 2000, move |_kind| {
         calls_cb.fetch_add(1, Ordering::SeqCst);
     });
 
