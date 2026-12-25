@@ -8,6 +8,7 @@
 
 1. **System Tray Presence**:
    - Displays a custom Razer-inspired neon-green emblem (distinct non-trademarked interlocking cyber-blade design) in the Windows system tray and in the popup header.
+   - Displays a live tray tooltip with the active performance profile and power source (e.g., `BladeHelper — Performance (USB-C)`, `BladeHelper — Balanced (AC)`, `BladeHelper — Battery Saver (On Battery)`, or `BladeHelper — Service Offline`), kept fresh on status snapshots and throttled hover (`TrayIconEvent::Enter`, zero idle polling).
    - **Left-click** on the tray icon opens/toggles the popup window (never opens the context menu), with a bounce-back guard when focus-loss auto-hide fires on mouse-down.
    - **Right-click** on the tray icon opens the context menu (`Show BladeHelper`, `Exit`).
 2. **Exit, Daemon Backoff & Auto-Resume**:
@@ -24,16 +25,18 @@
    - Only one instance of `bladehelper.exe` may run per user session (Win32 named mutex `Local\BladeHelperWinSingleInstance`).
    - Launching `bladehelper.exe` while already running signals the existing instance (`Local\BladeHelperWinShowEvent`) via an event-driven blocking listener to show and focus its popup, then exits immediately.
    - Launching normally opens the popup immediately; launching with `--minimized` or `--tray` starts hidden in the tray for login autostart and post-install launch.
-5. **Frameless Draggable Popup, Multi-Monitor & Any-DPI Placement**:
-   - Frameless, always-on-top Windows 11 rounded-corner flyout (`no-frame: true`, `WS_EX_TOOLWINDOW`, `DWMWCP_ROUND`) with **no minimize or maximize buttons** — only a pinned title bar (logo, device identity, single `×` close button).
+5. **Frameless Draggable Popup, Animations, Multi-Monitor & Any-DPI Placement**:
+   - Frameless, always-on-top Windows 11 rounded-corner flyout (`no-frame: true`, `WS_EX_TOOLWINDOW`, `DWMWCP_ROUND`) with **no minimize or maximize buttons** — only a pinned title bar (logo, device name, subtitle with SKU / EC firmware / BladeHelper version, and single `×` close button).
+   - **Native Fade Animations**: Smooth ease-out fade-in (`110ms`) and fade-out (`80ms`) via `WS_EX_LAYERED` + `SetLayeredWindowAttributes`, automatically disabled when Windows *"Animation effects"* (`SPI_GETCLIENTAREAANIMATION`) is turned off.
    - **Draggable**: Pressing and dragging the title bar invokes native Win32 caption dragging (`ReleaseCapture` + `WM_NCLBUTTONDOWN(HTCAPTION)`) so Windows handles live Per-Monitor V2 DPI scaling seamlessly across monitors; dragged placement is preserved across telemetry polls (clamping only if dynamic expansion overflows `rcWork`), and re-opening from the tray anchors back to the bottom-right corner.
    - **Any DPI Scaling (100%–300%)**: Opens in the bottom-right corner of the **exact monitor** where the tray icon was clicked with DPI-scaled margins (`12 * dpi / 96`) and mixed-DPI coordinate projection. When all sections fit within `rcWork`, the window shrinks tightly with **no scrollbar**; on smaller screens or high DPI (e.g., 200%–300%), the window caps strictly inside `rcWork` and scrolls smoothly below the pinned header.
    - **Click-outside to dismiss**: Clicking anywhere outside the popup hides it back to the tray once it has received foreground focus.
 
 ## Visual Design, Accessibility & Theming
 
-1. **G-Helper-Inspired Card & Icon Layout**:
-   - Elevated rounded section cards with inline monochrome vector SVG icons (`Path`) in section headers and mode tiles, `overflow: elide` on long titles, and zero layout jitter.
+1. **G-Helper-Inspired Card, Icon & Micro-Animation Layout**:
+   - Modular Slint UI (`theme.slint`, `components.slint`, `app.slint`) with elevated rounded section cards, inline monochrome vector SVG icons (`Path`) in section headers and mode tiles, `overflow: elide` on long titles, and zero layout jitter.
+   - Fluent micro-animations: `120ms ease-out` hover/active color transitions on tiles and pills, `100ms` thumb / `180ms` charge-fill transitions on the battery slider, and clipped `140ms ease-out` expand/collapse transitions for the Custom CPU/GPU boost and Manual Fan panels.
    - Active mode tiles use semantic accent borders/fills; all other active controls, sliders, checkboxes, and links follow the Windows system accent color (`Palette.accent-background`).
 2. **Automatic Windows Light / Dark Mode & Accent Color**:
    - Follows the Windows system theme (`Palette.color-scheme == ColorScheme.dark`) and Windows accent color automatically in real time — never hardcoded to dark mode.
@@ -47,13 +50,13 @@ All sections and individual controls are strictly capability-gated from the devi
 
 1. **Decoupled Plugged-In vs. On-Battery Power Profiles**:
    - **Plugged In** section (`Silent`, `Balanced`, `Performance`, `Custom`) with right-aligned power-source badge (`USB-C` / AC) when plugged in; selecting `Custom` while plugged in reveals compact `CPU` (`Low`, `Med`, `High`, `Boost`, `OC`) and `GPU` (`Low`, `Med`, `High`) boost pills.
-   - **On Battery** section (`Battery Saver`, `Battery Balanced`) with a right-aligned `ACTIVE` badge when on battery.
+   - **On Battery** section (`Battery Saver`, `Battery Balanced` — or the shared Plugged-In modes on models without dedicated battery modes) with a right-aligned `ACTIVE` badge when on battery.
    - Plugged-In and On-Battery performance modes are **decoupled**: clicking a mode in the active power state saves and applies it immediately; clicking a mode in the inactive power state only persists the preference for the next AC ↔ Battery transition without forcing an invalid EC mode.
    - Automatic AC ↔ Battery switching is always active in `bladehelper-daemon`.
 2. **Fan Control**:
    - `Auto`, `Manual`, and `Max Fan` pill buttons; the manual RPM slider appears only in `Manual` mode, bounded by the EC-reported `fan_rpm_range` (`0x0d83`, synced to `dev.info.fan_rpm_range`).
 3. **Battery Charge Limit** *(shown when supported)*:
-   - Fluent-style slider whose accent-colored track fill shows **current battery charge %** (0–100%), while the circular drag thumb sets the charge limit (50–80% in 5% steps; 100% = Off; keyboard-accessible via arrow/`Home`/`End` keys).
+   - Fluent-style slider whose accent-colored track fill shows **current battery charge %** (0–100%), while the circular drag thumb tracks smoothly in 1% increments while dragging (immune to background telemetry polls), previews the rounded 5% / `Off (100%)` value live in the section header, and snaps/commits to 50–80% in 5% steps (or 100% = Off at `>= 90%`) on pointer release (keyboard-accessible via arrow/`Home`/`End` keys).
    - `Once: 100%` button at the right edge stays visible and disabled when charge limit is Off (preventing slider width jumps mid-drag) and is hidden only on devices without battery-care support.
    - Caption `"One-time charge 100%"` appears underneath when active.
    - Right-aligned live charge % and charging/draining wattage (`97% · +18.4 W` / `-11.2 W` via Windows ACPI `CallNtPowerInformation(SystemBatteryState)`, rejecting unknown `u32::MAX` sentinels), polled only while visible.
@@ -71,6 +74,7 @@ All sections and individual controls are strictly capability-gated from the devi
 
 - Machine-wide configuration is stored in `%ProgramData%\bladehelper\daemon.toml` (`C:\ProgramData\bladehelper\daemon.toml`), owned exclusively by `bladehelper-daemon`.
 - `%ProgramData%\bladehelper` and `daemon.toml` use Owner=`SYSTEM` + protected Windows DACL (`O:SYG:SYD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)`), reject NTFS reparse points/symlinks on both load and save, write atomically via temp file, and fail closed when elevated if permissions cannot be applied.
+- On-disk TOML schemas, enum wire names, default paths, and MSI upgrade invariants are protected by automated backwards-compatibility tests (`bladehelper/core/tests/config_compat_tests.rs`) so upgrades never silently reset or orphan user settings.
 
 ## Power Efficiency (Key Requirement)
 
@@ -86,10 +90,10 @@ Power efficiency is a **core design goal** of both `bladehelper-daemon` and `bla
 ## Installation, PE Metadata & Packaging (Windows MSI)
 
 1. **Per-Machine MSI Installer** ([bladehelper.wxs](file:///c:/Users/Jernej/Workspace/razer-laptop-tools/bladehelper/win/installer/bladehelper.wxs), packaged via [package-msi.ps1](file:///c:/Users/Jernej/Workspace/razer-laptop-tools/bladehelper/win/installer/package-msi.ps1) with WiX Toolset v5.0.2):
-   - Installs `bladehelper-daemon.exe` and `bladehelper.exe` into `C:\Program Files\BladeHelper\`.
+   - Installs `bladehelper-daemon.exe`, `bladehelper.exe`, and `LICENSE` into `C:\Program Files\BladeHelper\` with Manufacturer `blade-helper`.
    - Registers and starts `BladeHelperDaemon` as an auto-start `LocalSystem` Windows Service (`--service`), and cleanly stops/removes it on upgrade or uninstall.
    - Adds a Start Menu shortcut (`BladeHelper`) and all-users login autostart (`HKLM\...\Run\BladeHelper` with `--minimized`).
+   - Closes any running `bladehelper.exe` cleanly during upgrades/uninstalls (`util:CloseApplication`, no reboot prompts), supports same-version and higher-version in-place upgrades (`MajorUpgrade AllowSameVersionUpgrades="yes"`), and preserves `%ProgramData%\bladehelper\daemon.toml`.
    - Launches `bladehelper.exe --minimized` **unelevated** in the interactive user's session (`InstallUISequence` `After="ExecuteAction"`, `UILevel = 5`) after full-UI install/upgrade.
-   - Supports clean in-place upgrades (`MajorUpgrade`).
 2. **PE Metadata & Manifests**:
-   - All Windows binaries (`bladehelper.exe`, `bladehelper-daemon.exe`, `bhelper.exe`) embed full `VERSIONINFO` metadata, `bladehelper.ico`, and Windows manifests (`asInvoker`, Windows 10/11 `supportedOS`, `longPathAware`, UTF-8 `activeCodePage`, and `PerMonitorV2` DPI awareness on `bladehelper.exe`).
+   - All Windows binaries (`bladehelper.exe`, `bladehelper-daemon.exe`, `bhelper.exe`) embed full `VERSIONINFO` metadata (`CompanyName = "blade-helper"` for BladeHelper binaries), `bladehelper.ico`, and Windows manifests (`asInvoker`, Windows 10/11 `supportedOS`, `longPathAware`, UTF-8 `activeCodePage`, and `PerMonitorV2` DPI awareness on `bladehelper.exe`).
