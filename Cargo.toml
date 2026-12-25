@@ -4,6 +4,7 @@ members = [
     "librazer",
     "bhelper",
     "rhelper/core",
+    "rhelper/daemon",
 ]
 
 [workspace.package]

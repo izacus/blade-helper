@@ -1,0 +1,17 @@
+[package]
+name = "rhelper-daemon"
+version.workspace = true
+edition = "2021"
+description = "Persistent background daemon for Razer laptop power profile switching and IPC control"
+license = "MIT"
+publish = false
+
+[dependencies]
+clap = { version = "4.5", features = ["derive"] }
+env_logger = "0.11"
+librazer = { path = "../../librazer" }
+log = "0.4"
+rhelper-core = { path = "../core" }
+
+[target.'cfg(windows)'.dependencies]
+windows-service = "0.7"
