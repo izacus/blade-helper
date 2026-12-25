@@ -1,4 +1,4 @@
-import { Palette, Slider } from "std-widgets.slint";
+import { CheckBox, Palette, Slider } from "std-widgets.slint";
 
 global Theme {
     out property <bool> dark: Palette.color-scheme == ColorScheme.dark;
@@ -428,6 +428,7 @@ export component MainWindow inherits Window {
     in-out property <int> keyboard-brightness: 128;
     in-out property <int> fn-key-index: 0;  // 0=Function, 1=Multimedia
     in-out property <int> logo-index: 0;    // 0=Off, 1=Static, 2=Breathing
+    in-out property <bool> disable-lid-logo-on-battery: false;
 
     // Callbacks handled in Rust
     callback close-clicked();
@@ -442,6 +443,7 @@ export component MainWindow inherits Window {
     callback keyboard-brightness-changed(int);
     callback fn-key-selected(int);
     callback logo-selected(int);
+    callback disable-lid-logo-on-battery-toggled(bool);
 
     // Global Escape key handler to dismiss the popup cleanly
     FocusScope {
@@ -860,6 +862,16 @@ export component MainWindow inherits Window {
                                 active-fill: Theme.tint-green;
                                 enabled: root.connected;
                                 clicked => { root.logo-index = 2; root.logo-selected(2); }
+                            }
+                        }
+
+                        if root.has-lid-logo: CheckBox {
+                            text: "Disable lid light on battery";
+                            checked: root.disable-lid-logo-on-battery;
+                            enabled: root.connected;
+                            toggled => {
+                                root.disable-lid-logo-on-battery = self.checked;
+                                root.disable-lid-logo-on-battery-toggled(self.checked);
                             }
                         }
                     }

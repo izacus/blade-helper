@@ -1,5 +1,5 @@
 use directories::ProjectDirs;
-use librazer::types::PerfMode;
+use librazer::types::{LogoMode, PerfMode};
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::PathBuf;
@@ -19,6 +19,12 @@ pub struct DaemonConfig {
     /// Polling interval in milliseconds for power-source & telemetry updates.
     #[serde(default = "default_poll_interval_ms")]
     pub poll_interval_ms: u64,
+    /// Automatically disable the lid logo light on battery and restore it on AC power.
+    #[serde(default)]
+    pub disable_lid_logo_on_battery: bool,
+    /// Saved lid logo mode to restore when returning to AC power.
+    #[serde(default)]
+    pub saved_lid_logo_mode: Option<LogoMode>,
 }
 
 fn default_true() -> bool {
@@ -44,6 +50,8 @@ impl Default for DaemonConfig {
             ac_perf_mode: PerfMode::Balanced,
             battery_perf_mode: PerfMode::BatterySaver,
             poll_interval_ms: 2000,
+            disable_lid_logo_on_battery: false,
+            saved_lid_logo_mode: None,
         }
     }
 }
@@ -100,6 +108,8 @@ mod tests {
             ac_perf_mode: PerfMode::Performance,
             battery_perf_mode: PerfMode::BatteryBalanced,
             poll_interval_ms: 1500,
+            disable_lid_logo_on_battery: true,
+            saved_lid_logo_mode: Some(LogoMode::Breathing),
         };
         let toml_str = toml::to_string_pretty(&cfg).unwrap();
         let parsed: DaemonConfig = toml::from_str(&toml_str).unwrap();
@@ -113,5 +123,7 @@ mod tests {
         assert!(parsed.auto_switch_power_profile);
         assert_eq!(parsed.ac_perf_mode, PerfMode::Balanced);
         assert_eq!(parsed.battery_perf_mode, PerfMode::BatterySaver);
+        assert!(!parsed.disable_lid_logo_on_battery);
+        assert_eq!(parsed.saved_lid_logo_mode, None);
     }
 }

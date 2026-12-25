@@ -319,6 +319,7 @@ mod app {
         ui.set_auto_switch_power(snap.config.auto_switch_power_profile);
         ui.set_ac_profile_index(perf_mode_to_ac_index(snap.config.ac_perf_mode));
         ui.set_battery_profile_index(perf_mode_to_battery_index(snap.config.battery_perf_mode));
+        ui.set_disable_lid_logo_on_battery(snap.config.disable_lid_logo_on_battery);
 
         if let Some(care) = snap.battery_care {
             ui.set_battery_care_enabled(care.enabled);
@@ -490,6 +491,8 @@ mod app {
                         ac_perf_mode: ac_index_to_perf_mode(ac_idx),
                         battery_perf_mode: battery_index_to_perf_mode(bat_idx),
                         poll_interval_ms: 2000,
+                        disable_lid_logo_on_battery: w.get_disable_lid_logo_on_battery(),
+                        saved_lid_logo_mode: None,
                     };
                     send_and_update(&w, Request::UpdateConfig { config });
                 }
@@ -567,6 +570,22 @@ mod app {
                         _ => LogoMode::Off,
                     };
                     send_and_update(&w, Request::SetLogoMode { mode });
+                }
+            });
+        }
+        {
+            let weak = ui.as_weak();
+            ui.on_disable_lid_logo_on_battery_toggled(move |disable| {
+                if let Some(w) = weak.upgrade() {
+                    let config = DaemonConfig {
+                        auto_switch_power_profile: true,
+                        ac_perf_mode: ac_index_to_perf_mode(w.get_ac_profile_index()),
+                        battery_perf_mode: battery_index_to_perf_mode(w.get_battery_profile_index()),
+                        poll_interval_ms: 2000,
+                        disable_lid_logo_on_battery: disable,
+                        saved_lid_logo_mode: None,
+                    };
+                    send_and_update(&w, Request::UpdateConfig { config });
                 }
             });
         }

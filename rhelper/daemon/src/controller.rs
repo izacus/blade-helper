@@ -1,8 +1,54 @@
 use librazer::command;
 use librazer::device::Device;
-use librazer::types::{FanMode, FanZone, PerfMode, PowerSource};
+use librazer::types::{FanMode, FanZone, LogoMode, PerfMode, PowerSource};
 use log::{debug, info, warn};
 use rhelper_core::{DaemonConfig, DeviceSnapshot, Request, Response};
+
+/// Action to take for the lid logo light on a power-source transition.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct LidLogoAction {
+    /// Lid logo mode to write to the EC, if a change is needed.
+    pub set_mode: Option<LogoMode>,
+    /// Updated `saved_lid_logo_mode` to store in config.
+    pub next_saved_mode: Option<LogoMode>,
+}
+
+/// Computes the lid logo action on an AC ↔ Battery transition when
+/// `config.disable_lid_logo_on_battery` is enabled.
+pub fn lid_logo_action_for_transition(
+    previous: Option<PowerSource>,
+    current: PowerSource,
+    current_logo: Option<LogoMode>,
+    config: &DaemonConfig,
+) -> Option<LidLogoAction> {
+    if !config.disable_lid_logo_on_battery {
+        return None;
+    }
+    let was_battery = previous.map(|p| p == PowerSource::Battery);
+    let is_battery = current == PowerSource::Battery;
+
+    if was_battery == Some(is_battery) {
+        return None;
+    }
+
+    if is_battery {
+        let saved = config.saved_lid_logo_mode.or(current_logo);
+        let set_mode = if current_logo == Some(LogoMode::Off) {
+            None
+        } else {
+            Some(LogoMode::Off)
+        };
+        Some(LidLogoAction {
+            set_mode,
+            next_saved_mode: saved,
+        })
+    } else {
+        Some(LidLogoAction {
+            set_mode: config.saved_lid_logo_mode,
+            next_saved_mode: None,
+        })
+    }
+}
 
 /// Determines whether a power-source transition should trigger an automatic performance mode switch.
 pub fn target_mode_for_transition(
@@ -138,6 +184,32 @@ impl DeviceController {
                 warn!("Failed to auto-switch perf mode to {:?}: {}", target_mode, e);
             }
         }
+
+        if self.supports(dev, "lid-logo") {
+            let current_logo = command::get_logo_mode(dev).ok();
+            if let Some(action) = lid_logo_action_for_transition(
+                self.last_power_source,
+                current,
+                current_logo,
+                &self.config,
+            ) {
+                if let Some(mode) = action.set_mode {
+                    info!(
+                        "Power source changed ({:?} -> {:?}), setting lid logo to {:?}",
+                        self.last_power_source, current, mode
+                    );
+                    if let Err(e) = command::set_logo_mode(dev, mode) {
+                        warn!("Failed to update lid logo to {:?}: {}", mode, e);
+                    }
+                }
+                if self.config.saved_lid_logo_mode != action.next_saved_mode {
+                    self.config.saved_lid_logo_mode = action.next_saved_mode;
+                    if let Err(e) = self.config.save() {
+                        warn!("Failed to persist saved lid logo mode: {}", e);
+                    }
+                }
+            }
+        }
         self.last_power_source = Some(current);
     }
 
@@ -242,8 +314,48 @@ impl DeviceController {
             return Response::Pong;
         }
 
-        if let Request::UpdateConfig { config } = request {
+        if let Request::UpdateConfig { mut config } = request {
+            let was_disable_lid = self.config.disable_lid_logo_on_battery;
+            // Preserve daemon-managed saved_lid_logo_mode unless explicitly cleared below
+            if config.saved_lid_logo_mode.is_none() {
+                config.saved_lid_logo_mode = self.config.saved_lid_logo_mode;
+            }
             self.config = config;
+
+            if self.try_connect() {
+                let dev = self.device.as_ref().unwrap();
+                if self.supports(dev, "lid-logo") {
+                    let on_battery = command::get_power_source(dev)
+                        .ok()
+                        .or(self.last_power_source)
+                        == Some(PowerSource::Battery);
+
+                    if !was_disable_lid && self.config.disable_lid_logo_on_battery && on_battery {
+                        // Just enabled while already on battery: save current mode & turn off
+                        if let Ok(cur_logo) = command::get_logo_mode(dev) {
+                            if self.config.saved_lid_logo_mode.is_none() {
+                                self.config.saved_lid_logo_mode = Some(cur_logo);
+                            }
+                            if cur_logo != LogoMode::Off {
+                                info!(
+                                    "Disabling lid logo on battery (saved previous mode {:?})",
+                                    cur_logo
+                                );
+                                let _ = command::set_logo_mode(dev, LogoMode::Off);
+                            }
+                        }
+                    } else if was_disable_lid && !self.config.disable_lid_logo_on_battery {
+                        // Just disabled: restore saved lid logo mode if we had turned it off
+                        if let Some(prev) = self.config.saved_lid_logo_mode.take() {
+                            if on_battery {
+                                info!("Restoring previous lid logo mode {:?}", prev);
+                                let _ = command::set_logo_mode(dev, prev);
+                            }
+                        }
+                    }
+                }
+            }
+
             if let Err(e) = self.config.save() {
                 warn!("Failed to persist daemon config: {}", e);
             }
@@ -261,6 +373,7 @@ impl DeviceController {
             };
         }
 
+        let clear_saved_logo = matches!(request, Request::SetLogoMode { .. });
         let apply_result: Result<(), String> = {
             let dev = self.device.as_ref().unwrap();
             match request {
@@ -334,6 +447,11 @@ impl DeviceController {
             return Response::Error { message };
         }
 
+        if clear_saved_logo && self.config.saved_lid_logo_mode.is_some() {
+            self.config.saved_lid_logo_mode = None;
+            let _ = self.config.save();
+        }
+
         match self.read_snapshot() {
             Ok(snapshot) => Response::Status {
                 snapshot: Box::new(snapshot),
@@ -354,6 +472,8 @@ mod tests {
             ac_perf_mode: PerfMode::Performance,
             battery_perf_mode: PerfMode::BatterySaver,
             poll_interval_ms: 2000,
+            disable_lid_logo_on_battery: false,
+            saved_lid_logo_mode: None,
         };
 
         // Initial detection on battery -> BatterySaver
@@ -389,6 +509,73 @@ mod tests {
         };
         assert_eq!(
             target_mode_for_transition(Some(PowerSource::UsbC), PowerSource::Battery, &disabled),
+            None
+        );
+    }
+
+    #[test]
+    fn test_lid_logo_action_for_transition() {
+        let mut cfg = DaemonConfig {
+            disable_lid_logo_on_battery: true,
+            saved_lid_logo_mode: None,
+            ..DaemonConfig::default()
+        };
+
+        // AC -> Battery while Static: saves Static and sets Off
+        let action = lid_logo_action_for_transition(
+            Some(PowerSource::UsbC),
+            PowerSource::Battery,
+            Some(LogoMode::Static),
+            &cfg,
+        )
+        .unwrap();
+        assert_eq!(action.set_mode, Some(LogoMode::Off));
+        assert_eq!(action.next_saved_mode, Some(LogoMode::Static));
+        cfg.saved_lid_logo_mode = action.next_saved_mode;
+
+        // Staying on battery -> no action
+        assert_eq!(
+            lid_logo_action_for_transition(
+                Some(PowerSource::Battery),
+                PowerSource::Battery,
+                Some(LogoMode::Off),
+                &cfg,
+            ),
+            None
+        );
+
+        // Battery -> AC: restores Static and clears saved mode
+        let restore = lid_logo_action_for_transition(
+            Some(PowerSource::Battery),
+            PowerSource::UsbC,
+            Some(LogoMode::Off),
+            &cfg,
+        )
+        .unwrap();
+        assert_eq!(restore.set_mode, Some(LogoMode::Static));
+        assert_eq!(restore.next_saved_mode, None);
+
+        // AC -> Battery when already Off: saves Off, no redundant EC write
+        cfg.saved_lid_logo_mode = None;
+        let already_off = lid_logo_action_for_transition(
+            Some(PowerSource::UsbC),
+            PowerSource::Battery,
+            Some(LogoMode::Off),
+            &cfg,
+        )
+        .unwrap();
+        assert_eq!(already_off.set_mode, None);
+        assert_eq!(already_off.next_saved_mode, Some(LogoMode::Off));
+
+        // Feature disabled -> no action
+        cfg.disable_lid_logo_on_battery = false;
+        assert_eq!(
+            lid_logo_action_for_transition(
+                Some(PowerSource::UsbC),
+                PowerSource::Battery,
+                Some(LogoMode::Breathing),
+                &cfg,
+            ),
             None
         );
     }

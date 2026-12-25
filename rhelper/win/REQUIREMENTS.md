@@ -54,4 +54,4 @@
    - Compact `100%` button at the right edge of the bar that toggles one-time 100% charge.
    - Gray status caption underneath reading `"One-time charge 100%"` whenever one-time charge is enabled.
 4. **Laptop Keyboard & Lid Logo** *(shown per supported features)*:
-   - Keyboard backlight brightness slider (0–100%), right-aligned `FN-Lock` (`F1–F12` vs. `Media`) pill toggle, and Lid Logo mode pills (`Off`, `Static`, `Breathing`).
+   - Keyboard backlight brightness slider (0–100%), right-aligned `FN-Lock` (`F1–F12` vs. `Media`) pill toggle, Lid Logo mode pills (`Off`, `Static`, `Breathing`), and a `"Disable lid light on battery"` checkbox that automatically turns off the lid light on battery and restores its previous mode when plugged back in.
