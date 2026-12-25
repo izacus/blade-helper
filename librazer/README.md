@@ -10,12 +10,13 @@ A Rust library for controlling Razer laptop BIOS settings via USB HID protocol.
 
 - Cross-platform support (Linux and Windows)
 - Automatic device detection
-- Performance mode control (Silent, Balanced, Custom)
-- Fan control (Auto, Manual RPM, Max Speed)
+- Performance mode control (Silent, Balanced, Performance, Custom, Battery Saver, Battery Balanced)
+- Fan control (Auto, Manual RPM with independent CPU/GPU zone control, Max Speed, live RPM readout)
 - CPU/GPU boost configuration
-- Keyboard backlight brightness
+- Keyboard backlight brightness, per-key RGB matrix / solid color, and Fn key row switching
 - Lid logo control (on supported models)
-- Battery care mode
+- Battery care mode (configurable 50–80% charge limit) and one-time full charge override
+- Charger / power source detection
 - Compile-time feature validation per device
 
 ## Installation
@@ -143,6 +144,7 @@ fn main() -> anyhow::Result<()> {
 |-------|--------------|----------|
 | Razer Blade 14" (2023) Mercury | RZ09-0482X | Perf, Fan, Keyboard, Battery Care, Lights Always On |
 | Razer Blade 16" (2023) Black | RZ09-0483T | Perf, Fan, Keyboard, Logo, Battery Care, Lights Always On |
+| Razer Blade 14" (2025) | RZ09-0530 | Perf, Fan, Fn Key Row, Keyboard, Keyboard RGB, Logo, Battery Care, Charger |
 
 ## Adding Device Support
 

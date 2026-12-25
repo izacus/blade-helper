@@ -7,12 +7,13 @@ A command-line tool for controlling Razer laptop BIOS settings without Synapse.
 
 ## Features
 
-- Control performance modes (Silent, Balanced, Custom)
-- Manual fan speed control (2000-5000 RPM)
+- Control performance modes (Silent, Balanced, Performance, Custom, Battery Saver, Battery Balanced)
+- Manual fan speed control (shared or independent CPU/GPU RPM) and live fan speed readout
 - CPU/GPU boost configuration
-- Keyboard backlight brightness
+- Keyboard backlight brightness, solid RGB color, and Fn key row switching
 - Lid logo control (on supported models)
-- Battery care mode (limit charging to 80%)
+- Battery care mode (configurable 50–80% charge limit) and one-time full charge override
+- Power source / charger detection
 - JSON output for scripting
 - Device PID caching for faster startup
 
@@ -199,6 +200,7 @@ blade-helper config clear-cache
 |-------|--------------|
 | Razer Blade 14" (2023) Mercury | RZ09-0482X |
 | Razer Blade 16" (2023) Black | RZ09-0483T |
+| Razer Blade 14" (2025) | RZ09-0530 |
 
 See [librazer](https://crates.io/crates/librazer) for adding device support.
 
