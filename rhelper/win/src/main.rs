@@ -396,10 +396,7 @@ mod app {
             .as_deref()
             .map(|f| format!(" • FW {}", f))
             .unwrap_or_default();
-        ui.set_device_subtitle(SharedString::from(format!(
-            "{} (PID 0x{:04x}){}",
-            snap.model, snap.pid, fw
-        )));
+        ui.set_device_subtitle(SharedString::from(format!("{}{}", snap.model, fw)));
         ui.set_power_source(SharedString::from(
             snap.power_source
                 .map(|p| p.to_string())

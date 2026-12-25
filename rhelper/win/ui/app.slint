@@ -596,8 +596,8 @@ export component MainWindow inherits Window {
                                 color: Theme.fg;
                             }
                             if root.device-subtitle != "": Text {
-                                text: root.device-subtitle + " • " + root.power-source;
-                                font-size: 10.5px;
+                                text: root.device-subtitle;
+                                font-size: 11px;
                                 color: Theme.fg-subtle;
                             }
                         }
@@ -645,15 +645,42 @@ export component MainWindow inherits Window {
                     }
                 }
 
+                // ─── Disconnected / Offline State ──────────────────────────
+                if !root.connected: SectionCard {
+                    VerticalLayout {
+                        padding: 12px;
+                        spacing: 8px;
+
+                        Text {
+                            text: root.status-message != "" ? root.status-message : "Connecting to rhelper-daemon...";
+                            font-size: 12px;
+                            color: Theme.fg-muted;
+                            wrap: word-wrap;
+                        }
+
+                        HorizontalLayout {
+                            alignment: start;
+                            PillButton {
+                                label: "Retry";
+                                width: 84px;
+                                active: true;
+                                active-border: Theme.accent-blue;
+                                active-fill: Theme.tint-blue;
+                                clicked => { root.refresh-clicked(); }
+                            }
+                        }
+                    }
+                }
+
                 // ─── Plugged In Performance Profiles ───────────────────────
-                if root.has-plugged-in-section: SectionCard {
+                if root.connected && root.has-plugged-in-section: SectionCard {
                     VerticalLayout {
                         padding: 10px;
                         spacing: 8px;
 
                         SectionHeader {
                             icon-commands: "M 9 2 V 7 M 15 2 V 7 M 6 7 H 18 V 11 A 6 6 0 0 1 12 17 A 6 6 0 0 1 6 11 Z M 12 17 V 22";
-                            title: "Plugged In: " + root.active-mode-label;
+                            title: root.on-battery ? "Plugged In" : ("Plugged In: " + root.active-mode-label);
                             show-active-badge: root.connected && !root.on-battery;
                             badge-text: root.power-source;
                         }
@@ -831,14 +858,14 @@ export component MainWindow inherits Window {
                 }
 
                 // ─── On Battery Performance Profiles ───────────────────────
-                if root.has-battery-section: SectionCard {
+                if root.connected && root.has-battery-section: SectionCard {
                     VerticalLayout {
                         padding: 10px;
                         spacing: 8px;
 
                         SectionHeader {
                             icon-commands: "M 3 7 H 18 V 17 H 3 Z M 18 10 H 21 V 14 H 18";
-                            title: "On Battery";
+                            title: root.on-battery ? ("On Battery: " + root.active-mode-label) : "On Battery";
                             show-active-badge: root.connected && root.on-battery;
                             badge-text: "ACTIVE";
                         }
@@ -884,7 +911,7 @@ export component MainWindow inherits Window {
                 }
 
                 // ─── Fan Control ───────────────────────────────────────────
-                if root.has-fan-section: SectionCard {
+                if root.connected && root.has-fan-section: SectionCard {
                     VerticalLayout {
                         padding: 10px;
                         spacing: 7px;
@@ -935,12 +962,13 @@ export component MainWindow inherits Window {
                             }
                         }
 
-                        Slider {
+                        if root.fan-manual: Slider {
                             minimum: root.fan-rpm-min;
                             maximum: root.fan-rpm-max;
                             step: 100;
                             value: root.fan-rpm-target;
                             enabled: root.connected && root.fan-manual;
+                            accessible-label: "Manual fan speed in RPM";
                             changed(v) => {
                                 root.fan-rpm-target = Math.round(v / 100) * 100;
                             }
@@ -949,11 +977,17 @@ export component MainWindow inherits Window {
                                 root.fan-rpm-changed(root.fan-rpm-target);
                             }
                         }
+
+                        if !(root.perf-mode-index == 0 || root.perf-mode-index == 5 || root.perf-mode-index == 3): Text {
+                            text: "Manual fan requires Balanced · Max Fan requires Custom";
+                            font-size: 11px;
+                            color: Theme.fg-subtle;
+                        }
                     }
                 }
 
                 // ─── Battery Health Optimizer ──────────────────────────────
-                if root.has-battery-care: SectionCard {
+                if root.connected && root.has-battery-care: SectionCard {
                     VerticalLayout {
                         padding: 10px;
                         spacing: 6px;
@@ -961,7 +995,9 @@ export component MainWindow inherits Window {
                         SectionHeader {
                             icon-commands: "M 12 3 L 5 6 V 12 C 5 16.5 8 20 12 21 C 16 20 19 16.5 19 12 V 6 Z M 9 12 L 11 14 L 15 10";
                             title: "Battery Charge Limit: " + (root.battery-care-enabled ? (root.battery-charge-limit + "%") : "Off (100%)");
-                            right-text: root.battery-power-text;
+                            right-text: root.battery-charge-pct > 0
+                                ? (root.battery-power-text != "" ? (root.battery-charge-pct + "% · " + root.battery-power-text) : (root.battery-charge-pct + "%"))
+                                : root.battery-power-text;
                         }
 
                         HorizontalLayout {
@@ -978,9 +1014,10 @@ export component MainWindow inherits Window {
                                 }
                             }
 
-                            PillButton {
-                                label: "100%";
-                                width: 52px;
+                            if root.battery-care-enabled: PillButton {
+                                label: "Once: 100%";
+                                accessible-name: "One-time charge to 100%";
+                                width: 82px;
                                 height: 26px;
                                 active: root.one-time-charge;
                                 active-border: Theme.accent-blue;
@@ -1053,34 +1090,15 @@ export component MainWindow inherits Window {
                 }
 
                 // ─── Laptop Keyboard ───────────────────────────────────────
-                if root.has-keyboard-section: SectionCard {
+                if root.connected && root.has-keyboard-section: SectionCard {
                     VerticalLayout {
                         padding: 10px;
                         spacing: 7px;
 
-                        HorizontalLayout {
-                            alignment: space-between;
-                            spacing: 8px;
-
-                            SectionHeader {
-                                icon-commands: "M 3 6 H 21 V 18 H 3 Z M 7 10 H 8 M 11 10 H 13 M 16 10 H 17 M 7 14 H 17";
-                                title: "Laptop Keyboard";
-                                right-text: root.has-kbd-backlight ? (Math.round(root.keyboard-brightness * 100 / 255) + "%") : "";
-                            }
-
-                            if root.has-fn-key-row: PillButton {
-                                label: root.fn-key-index == 0 ? "FN-Lock: F1–F12" : "FN-Lock: Media";
-                                width: 120px;
-                                height: 24px;
-                                active: root.fn-key-index == 0;
-                                active-border: Theme.accent-blue;
-                                active-fill: Theme.tint-blue;
-                                enabled: root.connected;
-                                clicked => {
-                                    root.fn-key-index = root.fn-key-index == 0 ? 1 : 0;
-                                    root.fn-key-selected(root.fn-key-index);
-                                }
-                            }
+                        SectionHeader {
+                            icon-commands: "M 3 6 H 21 V 18 H 3 Z M 7 10 H 8 M 11 10 H 13 M 16 10 H 17 M 7 14 H 17";
+                            title: "Laptop Keyboard";
+                            right-text: root.has-kbd-backlight ? (Math.round(root.keyboard-brightness * 100 / 255) + "%") : "";
                         }
 
                         if root.has-kbd-backlight: Slider {
@@ -1097,6 +1115,35 @@ export component MainWindow inherits Window {
                             released(v) => {
                                 root.keyboard-brightness = Math.round(v);
                                 root.keyboard-brightness-changed(root.keyboard-brightness);
+                            }
+                        }
+
+                        if root.has-fn-key-row: HorizontalLayout {
+                            spacing: 7px;
+                            Text {
+                                text: "Top Row";
+                                font-size: 12px;
+                                color: Theme.fg-muted;
+                                vertical-alignment: center;
+                                width: 56px;
+                            }
+                            PillButton {
+                                label: "F1–F12";
+                                accessible-name: "Top row primary: F1 to F12";
+                                active: root.fn-key-index == 0;
+                                active-border: Theme.accent-blue;
+                                active-fill: Theme.tint-blue;
+                                enabled: root.connected;
+                                clicked => { root.fn-key-index = 0; root.fn-key-selected(0); }
+                            }
+                            PillButton {
+                                label: "Media";
+                                accessible-name: "Top row primary: Media keys";
+                                active: root.fn-key-index == 1;
+                                active-border: Theme.accent-blue;
+                                active-fill: Theme.tint-blue;
+                                enabled: root.connected;
+                                clicked => { root.fn-key-index = 1; root.fn-key-selected(1); }
                             }
                         }
 
@@ -1137,7 +1184,7 @@ export component MainWindow inherits Window {
                                     padding-left: 4px;
                                     padding-right: 4px;
                                     Text {
-                                        text: "Windows Dynamic Lighting ↗";
+                                        text: "Keyboard RGB (Windows Dynamic Lighting) ↗";
                                         font-size: 11.5px;
                                         color: Theme.accent-blue;
                                         vertical-alignment: center;
@@ -1149,7 +1196,7 @@ export component MainWindow inherits Window {
                 }
 
                 // ─── Lighting (Lid Logo) ───────────────────────────────────
-                if root.has-lid-logo: SectionCard {
+                if root.connected && root.has-lid-logo: SectionCard {
                     VerticalLayout {
                         padding: 10px;
                         spacing: 7px;
@@ -1170,6 +1217,7 @@ export component MainWindow inherits Window {
                             }
                             PillButton {
                                 label: "Off";
+                                accessible-name: "Lid Logo: Off";
                                 active: root.logo-index == 0;
                                 active-border: Theme.accent-blue;
                                 active-fill: Theme.tint-blue;
@@ -1178,6 +1226,7 @@ export component MainWindow inherits Window {
                             }
                             PillButton {
                                 label: "Static";
+                                accessible-name: "Lid Logo: Static";
                                 active: root.logo-index == 1;
                                 active-border: Theme.accent-green;
                                 active-fill: Theme.tint-green;
@@ -1186,6 +1235,7 @@ export component MainWindow inherits Window {
                             }
                             PillButton {
                                 label: "Breathing";
+                                accessible-name: "Lid Logo: Breathing";
                                 active: root.logo-index == 2;
                                 active-border: Theme.accent-green;
                                 active-fill: Theme.tint-green;
@@ -1195,7 +1245,7 @@ export component MainWindow inherits Window {
                         }
 
                         CheckBox {
-                            text: "Disable lid light on battery";
+                            text: "Disable lid logo on battery";
                             checked <=> root.disable-lid-logo-on-battery;
                             enabled: root.connected;
                             toggled => {
@@ -1205,8 +1255,8 @@ export component MainWindow inherits Window {
                     }
                 }
 
-                // Status / error bar
-                if root.status-message != "": Text {
+                // Status / error bar (only when connected; offline card displays its own message)
+                if root.connected && root.status-message != "": Text {
                     text: root.status-message;
                     font-size: 11px;
                     color: Theme.error-fg;
