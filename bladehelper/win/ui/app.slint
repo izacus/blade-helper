@@ -86,6 +86,7 @@ component ModeTile inherits Rectangle {
         : root.active ? root.active-color
         : root.default-selected ? Theme.border-default
         : Theme.border;
+    animate background, border-color { duration: 120ms; easing: ease-out; }
 
     fs := FocusScope {
         enabled: root.enabled;
@@ -174,6 +175,7 @@ component PillButton inherits Rectangle {
         : fs.has-focus ? Theme.focus-ring
         : root.active ? root.active-border
         : Theme.border;
+    animate background, border-color { duration: 120ms; easing: ease-out; }
 
     fs := FocusScope {
         enabled: root.enabled;
@@ -354,7 +356,7 @@ component BatteryLimitSlider inherits Rectangle {
         background: Theme.dark ? #767676 : #8a9199;
     }
 
-    // Blue track fill showing current battery charge %
+    // Accent track fill showing current battery charge %
     if root.battery-charge-pct > 0: Rectangle {
         x: root.track-x;
         y: (parent.height - 4px) / 2;
@@ -362,6 +364,7 @@ component BatteryLimitSlider inherits Rectangle {
         height: 4px;
         border-radius: 2px;
         background: root.enabled ? Theme.accent : Theme.fg-disabled;
+        animate width { duration: 180ms; easing: ease-out; }
     }
 
     // Circular Fluent drag thumb positioned at the selected charge limit (50-80% or 100%)
@@ -382,6 +385,7 @@ component BatteryLimitSlider inherits Rectangle {
             y: (parent.height - self.height) / 2;
             border-radius: self.width / 2;
             background: root.enabled ? Theme.accent : Theme.fg-disabled;
+            animate width { duration: 100ms; easing: ease-out; }
         }
     }
 
@@ -788,8 +792,16 @@ export component MainWindow inherits Window {
                             }
                         }
 
-                        if !root.on-battery && root.perf-mode-index == 3: VerticalLayout {
-                            spacing: 6px;
+                        Rectangle {
+                            property <bool> open: !root.on-battery && root.perf-mode-index == 3;
+                            clip: true;
+                            height: open ? 62px : 0px;
+                            opacity: open ? 1.0 : 0.0;
+                            animate height, opacity { duration: 140ms; easing: ease-out-quad; }
+
+                            if self.height > 1px: VerticalLayout {
+                                padding-top: 8px;
+                                spacing: 6px;
 
                             HorizontalLayout {
                                 spacing: 5px;
@@ -883,6 +895,7 @@ export component MainWindow inherits Window {
                                     enabled: root.connected;
                                     clicked => { root.gpu-boost-index = 2; root.gpu-boost-selected(2); }
                                 }
+                            }
                             }
                         }
                     }
@@ -1061,19 +1074,29 @@ export component MainWindow inherits Window {
                             }
                         }
 
-                        if root.fan-manual: Slider {
-                            minimum: root.fan-rpm-min;
-                            maximum: root.fan-rpm-max;
-                            step: 100;
-                            value: root.fan-rpm-target;
-                            enabled: root.connected && root.fan-manual;
-                            accessible-label: "Manual fan speed in RPM";
-                            changed(v) => {
-                                root.fan-rpm-target = Math.round(v / 100) * 100;
-                            }
-                            released(v) => {
-                                root.fan-rpm-target = Math.round(v / 100) * 100;
-                                root.fan-rpm-changed(root.fan-rpm-target);
+                        Rectangle {
+                            clip: true;
+                            height: root.fan-manual ? 32px : 0px;
+                            opacity: root.fan-manual ? 1.0 : 0.0;
+                            animate height, opacity { duration: 140ms; easing: ease-out-quad; }
+
+                            if self.height > 1px: VerticalLayout {
+                                padding-top: 4px;
+                                Slider {
+                                    minimum: root.fan-rpm-min;
+                                    maximum: root.fan-rpm-max;
+                                    step: 100;
+                                    value: root.fan-rpm-target;
+                                    enabled: root.connected && root.fan-manual;
+                                    accessible-label: "Manual fan speed in RPM";
+                                    changed(v) => {
+                                        root.fan-rpm-target = Math.round(v / 100) * 100;
+                                    }
+                                    released(v) => {
+                                        root.fan-rpm-target = Math.round(v / 100) * 100;
+                                        root.fan-rpm-changed(root.fan-rpm-target);
+                                    }
+                                }
                             }
                         }
 
