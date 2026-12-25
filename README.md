@@ -158,6 +158,7 @@ Read about the USB HID protocol and reverse engineering process in [data/README.
 
 ## Acknowledgments
 
+- [stvnksslr/razer-laptop-tools](https://github.com/stvnksslr/razer-laptop-tools) — the upstream project this repository is forked from
 - [tdakhran](https://github.com/tdakhran) who created the first version of the tool
 - [razer-ctl](https://github.com/tdakhran/razer-ctl) the original project that did the reverse engineering
 - [openrazer](https://github.com/openrazer) for [Reverse-Engineering-USB-Protocol](https://github.com/openrazer/openrazer/wiki/Reverse-Engineering-USB-Protocol)
