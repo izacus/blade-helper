@@ -383,14 +383,6 @@ mod app {
         QueryDisplay {
             ui: Weak<MainWindow>,
         },
-        SetDisplayHz {
-            ui: Weak<MainWindow>,
-            hz: u32,
-        },
-        SetDisplayDrr {
-            ui: Weak<MainWindow>,
-            enable: bool,
-        },
     }
 
     static WORKER_TX: OnceLock<mpsc::Sender<WorkerCmd>> = OnceLock::new();
@@ -436,32 +428,6 @@ mod app {
                             let disp = query_internal_display();
                             let _ = slint::invoke_from_event_loop(move || {
                                 if let Some(w) = ui.upgrade() {
-                                    apply_display_state_value(&w, &disp);
-                                }
-                            });
-                        }
-                        WorkerCmd::SetDisplayHz { ui, hz } => {
-                            let err = set_internal_refresh_rate(hz).err();
-                            let disp = query_internal_display();
-                            let _ = slint::invoke_from_event_loop(move || {
-                                if let Some(w) = ui.upgrade() {
-                                    if let Some(e) = err {
-                                        warn!("Failed to set display refresh rate: {}", e);
-                                        w.set_status_message(SharedString::from(e));
-                                    }
-                                    apply_display_state_value(&w, &disp);
-                                }
-                            });
-                        }
-                        WorkerCmd::SetDisplayDrr { ui, enable } => {
-                            let err = set_internal_drr(enable).err();
-                            let disp = query_internal_display();
-                            let _ = slint::invoke_from_event_loop(move || {
-                                if let Some(w) = ui.upgrade() {
-                                    if let Some(e) = err {
-                                        warn!("Failed to toggle dynamic refresh rate: {}", e);
-                                        w.set_status_message(SharedString::from(e));
-                                    }
                                     apply_display_state_value(&w, &disp);
                                 }
                             });
@@ -766,18 +732,38 @@ mod app {
         {
             let weak = ui.as_weak();
             ui.on_display_refresh_rate_selected(move |hz| {
-                let _ = worker_tx().send(WorkerCmd::SetDisplayHz {
-                    ui: weak.clone(),
-                    hz: hz as u32,
+                let ui = weak.clone();
+                std::thread::spawn(move || {
+                    let err = set_internal_refresh_rate(hz as u32).err();
+                    let disp = query_internal_display();
+                    let _ = slint::invoke_from_event_loop(move || {
+                        if let Some(w) = ui.upgrade() {
+                            if let Some(e) = err {
+                                warn!("Failed to set display refresh rate: {}", e);
+                                w.set_status_message(SharedString::from(e));
+                            }
+                            apply_display_state_value(&w, &disp);
+                        }
+                    });
                 });
             });
         }
         {
             let weak = ui.as_weak();
             ui.on_display_drr_toggled(move |enable| {
-                let _ = worker_tx().send(WorkerCmd::SetDisplayDrr {
-                    ui: weak.clone(),
-                    enable,
+                let ui = weak.clone();
+                std::thread::spawn(move || {
+                    let err = set_internal_drr(enable).err();
+                    let disp = query_internal_display();
+                    let _ = slint::invoke_from_event_loop(move || {
+                        if let Some(w) = ui.upgrade() {
+                            if let Some(e) = err {
+                                warn!("Failed to toggle dynamic refresh rate: {}", e);
+                                w.set_status_message(SharedString::from(e));
+                            }
+                            apply_display_state_value(&w, &disp);
+                        }
+                    });
                 });
             });
         }

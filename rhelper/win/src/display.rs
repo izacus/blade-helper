@@ -61,7 +61,7 @@ mod win {
         SetDisplayConfig, DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME, DISPLAYCONFIG_MODE_INFO,
         DISPLAYCONFIG_PATH_INFO, DISPLAYCONFIG_SOURCE_DEVICE_NAME, QDC_ONLY_ACTIVE_PATHS,
         QDC_VIRTUAL_REFRESH_RATE_AWARE, SDC_ALLOW_CHANGES, SDC_APPLY, SDC_SAVE_TO_DATABASE,
-        SDC_USE_SUPPLIED_DISPLAY_CONFIG, SDC_VALIDATE,
+        SDC_USE_SUPPLIED_DISPLAY_CONFIG, SDC_VALIDATE, SDC_VIRTUAL_REFRESH_RATE_AWARE,
     };
     use windows_sys::Win32::Foundation::ERROR_SUCCESS;
     use windows_sys::Win32::Graphics::Gdi::{
@@ -69,9 +69,8 @@ mod win {
         DISP_CHANGE_SUCCESSFUL, DM_DISPLAYFREQUENCY, ENUM_CURRENT_SETTINGS,
     };
 
-    // Official wingdi.h constants for Windows 11 Dynamic Refresh Rate (DRR)
+    // Official wingdi.h constant for Windows 11 Dynamic Refresh Rate (DRR)
     const DISPLAYCONFIG_PATH_BOOST_REFRESH_RATE: u32 = 0x0000_0010;
-    const SDC_VIRTUAL_REFRESH_RATE_AWARE: u32 = 0x0002_0000;
 
     /// Cached static capabilities of the internal panel so we never re-enumerate display
     /// modes or run `SetDisplayConfig(SDC_VALIDATE)` repeatedly on the UI thread.
@@ -290,14 +289,23 @@ mod win {
     }
 
     pub fn set_internal_drr(enable: bool) -> Result<(), String> {
+        let caps = DISPLAY_CAPS
+            .get_or_init(init_display_caps)
+            .as_ref()
+            .ok_or_else(|| "Internal laptop display not found".to_string())?;
         let (mut paths, modes) = query_active_config()?;
         let idx = find_internal_path_index(&paths)
             .ok_or_else(|| "Internal laptop display not found".to_string())?;
 
         if enable {
+            // Windows 11 DRR uses the base rate (e.g. 60Hz) + BOOST_REFRESH_RATE (boosts to 120Hz)
             paths[idx].flags |= DISPLAYCONFIG_PATH_BOOST_REFRESH_RATE;
+            paths[idx].targetInfo.refreshRate.Numerator = caps.min_hz;
+            paths[idx].targetInfo.refreshRate.Denominator = 1;
         } else {
             paths[idx].flags &= !DISPLAYCONFIG_PATH_BOOST_REFRESH_RATE;
+            paths[idx].targetInfo.refreshRate.Numerator = caps.max_hz;
+            paths[idx].targetInfo.refreshRate.Denominator = 1;
         }
 
         let flags = SDC_APPLY
