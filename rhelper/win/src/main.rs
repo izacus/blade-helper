@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+#[cfg_attr(not(windows), allow(dead_code))]
 mod capabilities;
 mod tray;
 
@@ -143,12 +144,8 @@ mod app {
                 right: 0,
                 bottom: 0,
             };
-            if SystemParametersInfoW(
-                SPI_GETWORKAREA,
-                0,
-                (&mut work_area as *mut RECT).cast(),
-                0,
-            ) != 0
+            if SystemParametersInfoW(SPI_GETWORKAREA, 0, (&mut work_area as *mut RECT).cast(), 0)
+                != 0
             {
                 Some(work_area)
             } else {
@@ -177,8 +174,10 @@ mod app {
                     let win_w = (win_rect.right - win_rect.left).max(100);
                     let win_h = (win_rect.bottom - win_rect.top).max(100);
                     let margin = 12;
-                    let x = (work_area.right - win_w - margin)
-                        .clamp(work_area.left, (work_area.right - win_w).max(work_area.left));
+                    let x = (work_area.right - win_w - margin).clamp(
+                        work_area.left,
+                        (work_area.right - win_w).max(work_area.left),
+                    );
                     let y = (work_area.bottom - win_h - margin)
                         .clamp(work_area.top, (work_area.bottom - win_h).max(work_area.top));
                     SetWindowPos(
@@ -265,7 +264,10 @@ mod app {
 
     fn apply_snapshot(ui: &MainWindow, snap: &DeviceSnapshot) {
         ui.set_connected(true);
-        ui.set_device_name(SharedString::from(format!("RHelper — {}", snap.device_name)));
+        ui.set_device_name(SharedString::from(format!(
+            "RHelper — {}",
+            snap.device_name
+        )));
         let fw = snap
             .firmware
             .as_deref()
@@ -574,7 +576,9 @@ mod app {
                     let config = DaemonConfig {
                         auto_switch_power_profile: true,
                         ac_perf_mode: ac_index_to_perf_mode(w.get_ac_profile_index()),
-                        battery_perf_mode: battery_index_to_perf_mode(w.get_battery_profile_index()),
+                        battery_perf_mode: battery_index_to_perf_mode(
+                            w.get_battery_profile_index(),
+                        ),
                         poll_interval_ms: 2000,
                         disable_lid_logo_on_battery: disable,
                         saved_lid_logo_mode: None,
@@ -682,13 +686,17 @@ mod app {
         // Periodic telemetry refresh while running (2.5s)
         let poll_timer = Timer::default();
         let ui_poll = ui.as_weak();
-        poll_timer.start(TimerMode::Repeated, Duration::from_millis(2500), move || {
-            if let Some(w) = ui_poll.upgrade() {
-                if w.window().is_visible() {
-                    send_and_update(&w, Request::GetStatus);
+        poll_timer.start(
+            TimerMode::Repeated,
+            Duration::from_millis(2500),
+            move || {
+                if let Some(w) = ui_poll.upgrade() {
+                    if w.window().is_visible() {
+                        send_and_update(&w, Request::GetStatus);
+                    }
                 }
-            }
-        });
+            },
+        );
 
         // Keep event loop alive even when window is hidden to tray
         slint::run_event_loop_until_quit()?;

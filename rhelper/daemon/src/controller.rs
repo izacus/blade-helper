@@ -105,7 +105,10 @@ impl DeviceController {
         }
         match Device::detect() {
             Ok(dev) => {
-                info!("Connected to {} (PID 0x{:04x})", dev.info.name, dev.info.pid);
+                info!(
+                    "Connected to {} (PID 0x{:04x})",
+                    dev.info.name, dev.info.pid
+                );
                 self.firmware = command::get_firmware_version(&dev)
                     .ok()
                     .map(|v| v.to_string());
@@ -181,7 +184,10 @@ impl DeviceController {
                 self.last_power_source, current, target_mode
             );
             if let Err(e) = command::set_perf_mode(dev, target_mode) {
-                warn!("Failed to auto-switch perf mode to {:?}: {}", target_mode, e);
+                warn!(
+                    "Failed to auto-switch perf mode to {:?}: {}",
+                    target_mode, e
+                );
             }
         }
 

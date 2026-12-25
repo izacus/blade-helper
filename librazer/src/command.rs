@@ -84,14 +84,24 @@ fn set_perf_mode_internal(device: &Device, perf_mode: PerfMode, fan_mode: FanMod
     send_command(
         device,
         cmd::SET_PERF_MODE,
-        &[0x01, ThermalZone::Zone1 as u8, perf_mode as u8, fan_mode as u8],
+        &[
+            0x01,
+            ThermalZone::Zone1 as u8,
+            perf_mode as u8,
+            fan_mode as u8,
+        ],
     )?;
 
     // Zone 2 (GPU) may not exist on single-zone / iGPU-only laptops
     match send_command(
         device,
         cmd::SET_PERF_MODE,
-        &[0x01, ThermalZone::Zone2 as u8, perf_mode as u8, fan_mode as u8],
+        &[
+            0x01,
+            ThermalZone::Zone2 as u8,
+            perf_mode as u8,
+            fan_mode as u8,
+        ],
     ) {
         Ok(_) | Err(RazerError::CommandNotSupported) => Ok(()),
         Err(e) => Err(e),

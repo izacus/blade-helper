@@ -13,7 +13,9 @@ use std::fs;
 #[cfg(target_os = "windows")]
 fn read_device_name() -> Option<String> {
     let hklm = winreg::RegKey::predef(winreg::enums::HKEY_LOCAL_MACHINE);
-    let bios = hklm.open_subkey("HARDWARE\\DESCRIPTION\\System\\BIOS").ok()?;
+    let bios = hklm
+        .open_subkey("HARDWARE\\DESCRIPTION\\System\\BIOS")
+        .ok()?;
     let name: String = bios.get_value("SystemProductName").ok()?;
     let trimmed = name.trim();
     if trimmed.is_empty() {

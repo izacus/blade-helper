@@ -128,10 +128,9 @@ fn cmd_set(setting: SetCommand, json: bool) -> Result<()> {
             "Keyboard Brightness",
             SettingValue::KeyboardBrightness(brightness),
         ),
-        SetCommand::KeyboardColor { color } => (
-            "Keyboard Color",
-            SettingValue::KeyboardColor(color),
-        ),
+        SetCommand::KeyboardColor { color } => {
+            ("Keyboard Color", SettingValue::KeyboardColor(color))
+        }
         SetCommand::FnKey { mode } => ("Fn Key Row", SettingValue::FnKeyMode(mode)),
         SetCommand::Logo { mode } => ("Logo Mode", SettingValue::LogoMode(mode)),
         SetCommand::BatteryCare { mode, limit } => {

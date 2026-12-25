@@ -13,7 +13,11 @@ use std::thread;
 use std::time::Duration;
 
 #[derive(Parser)]
-#[command(name = "rhelper-daemon", version, about = "Razer Helper background daemon")]
+#[command(
+    name = "rhelper-daemon",
+    version,
+    about = "Razer Helper background daemon"
+)]
 struct Cli {
     /// Run as a Windows Service (invoked by the Service Control Manager)
     #[arg(long)]

@@ -22,7 +22,10 @@ pub enum Setting {
 
 #[derive(Clone, Debug)]
 pub enum SettingValue {
-    PerfMode { mode: PerfMode, fan_mode: FanMode },
+    PerfMode {
+        mode: PerfMode,
+        fan_mode: FanMode,
+    },
     CpuBoost(CpuBoost),
     GpuBoost(GpuBoost),
     Fan {

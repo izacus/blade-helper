@@ -126,12 +126,7 @@ pub fn print_probe_report(report: &ProbeReport) {
         } else {
             "✗".red()
         };
-        println!(
-            "  {} {:<16} {}",
-            icon,
-            probe.feature,
-            probe.detail.dimmed()
-        );
+        println!("  {} {:<16} {}", icon, probe.feature, probe.detail.dimmed());
     }
 
     println!();
@@ -167,7 +162,6 @@ pub fn print_status(device: &BladeDevice, state: &DeviceState) {
 }
 
 fn print_state_lines(state: &DeviceState) {
-
     if let Some(perf_mode) = state.perf_mode {
         let mode_color = match perf_mode {
             PerfMode::Silent => "Silent".green(),

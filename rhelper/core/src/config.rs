@@ -273,9 +273,7 @@ mod tests {
         use windows_sys::Win32::Security::Authorization::{
             ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
         };
-        use windows_sys::Win32::Security::{
-            GetSecurityDescriptorDacl, ACL, PSECURITY_DESCRIPTOR,
-        };
+        use windows_sys::Win32::Security::{GetSecurityDescriptorDacl, ACL, PSECURITY_DESCRIPTOR};
 
         let sddl_wide: Vec<u16> = OsStr::new(RESTRICTED_SDDL)
             .encode_wide()

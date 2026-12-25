@@ -259,8 +259,9 @@ mod tests {
 
     #[test]
     fn test_cli_parse_battery_and_one_time_charge() {
-        let cli = Cli::try_parse_from(["bhelper", "set", "battery-care", "enable", "--limit", "75"])
-            .unwrap();
+        let cli =
+            Cli::try_parse_from(["bhelper", "set", "battery-care", "enable", "--limit", "75"])
+                .unwrap();
         assert!(matches!(
             cli.command,
             Commands::Set {
