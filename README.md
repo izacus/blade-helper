@@ -50,7 +50,7 @@ Don't see your laptop? See [Adding Support for Your Laptop](#adding-support-for-
 - **Power-Efficient Event-Driven Daemon**: subscribes to Windows `GUID_ACDC_POWER_SOURCE` and suspend/resume notifications (zero idle USB HID polling, zero idle tray CPU wakeups), logs to the Windows Application Event Log in service mode, and automatically reconciles EC state (including restoring Normal mode so hardware `Fn` hotkeys always work) on startup, resume, and shutdown
 - **Decoupled Plugged-In & On-Battery Profiles**: configure AC (`Silent`, `Balanced`, `Performance`, `Custom` with CPU/GPU boost) and Battery (`Battery Saver`, `Battery Balanced`) modes independently without forcing invalid EC states
 - **Fan Control**: Auto, Manual RPM (per-device EC limits), and Max Fan (in Custom mode)
-- **Battery Charge Limit**: Fluent slider whose accent-colored track shows live battery charge % while the thumb sets the 50–80% / Off (100%) limit, plus a `Once: 100%` top-up button, battery wear readout (`%` and full/design Wh), and live charging/draining wattage readout
+- **Battery Charge Limit**: Fluent slider whose accent-colored track shows live battery charge % while the thumb sets the 50–80% / Off (100%) limit, plus a `Once: 100%` top-up button, battery health readout (`%` remaining capacity and full/design Wh), and live charging/draining wattage readout
 - **Laptop Display**: switch between 60Hz and max refresh rate (e.g. 120Hz) and toggle Windows 11 Dynamic Refresh Rate (DRR) on supported internal panels
 - **Keyboard & Lighting**: backlight brightness, Top Row (`F1–F12` vs `Media`) switch, shortcut to Windows Dynamic Lighting, Lid Logo control (`Off`, `Static`, `Breathing`), and *"Disable lid logo on battery"* with automatic restore on AC
 - **Native Windows 11 Look & Feel**: automatic Light/Dark mode + Windows accent color, draggable flyout with Per-Monitor V2 DPI scaling (100%–300%), rounded corners, capability-gated sections, full keyboard navigation & UIA accessibility, single-instance guard
@@ -77,7 +77,7 @@ The MSI installs `bladehelper-daemon.exe` and `bladehelper.exe` to `C:\Program F
 - **Fan Control**: Auto, Manual RPM (single or independent CPU/GPU RPM, per-device range), Max Speed mode, live dual-fan RPM readout
 - **Keyboard**: Brightness (0–255), per-key RGB solid color (`#RRGGBB`), Function/Multimedia primary key row switch
 - **Lid Logo** (device-dependent): Off, Static, Breathing
-- **Battery Care**: Configurable charge limit (50–80% in 5% steps), One-Time Full Charge override, and cross-platform battery wear/health readout (`bhelper get battery-wear`)
+- **Battery Care**: Configurable charge limit (50–80% in 5% steps), One-Time Full Charge override, and cross-platform battery health readout (`bhelper get battery-health`)
 - **Power Source**: Detect Battery vs USB-C charger
 - **Lights Always On**: Keep lighting active when on battery
 

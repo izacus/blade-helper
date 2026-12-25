@@ -68,7 +68,7 @@ export component MainWindow inherits Window {
     in-out property <int> drag-cancel-seq: 0;
     in property <string> battery-power-text: "";
     in property <int> battery-charge-pct: 0;
-    in property <string> battery-wear-text: "";
+    in property <string> battery-health-text: "";
 
     // Internal laptop display (Windows Display Settings)
     in property <bool> has-display-control: false;
@@ -708,12 +708,12 @@ export component MainWindow inherits Window {
                             }
                         }
 
-                        if root.battery-wear-text != "" || root.one-time-charge: HorizontalLayout {
+                        if root.battery-health-text != "" || root.one-time-charge: HorizontalLayout {
                             alignment: space-between;
                             spacing: 8px;
 
-                            if root.battery-wear-text != "": Text {
-                                text: root.battery-wear-text;
+                            if root.battery-health-text != "": Text {
+                                text: root.battery-health-text;
                                 font-size: 11px;
                                 color: Theme.fg-subtle;
                                 overflow: elide;

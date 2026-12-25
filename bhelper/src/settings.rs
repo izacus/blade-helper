@@ -16,7 +16,7 @@ pub enum Setting {
     FnKeyMode,
     LogoMode,
     BatteryCare,
-    BatteryWear,
+    BatteryHealth,
     OneTimeCharge,
     Charger,
     LightsAlwaysOn,
@@ -41,7 +41,7 @@ pub enum SettingValue {
     FnKeyMode(FnKeyMode),
     LogoMode(LogoMode),
     BatteryCare(BatteryChargeLimit),
-    BatteryWear(BatteryHealth),
+    BatteryHealth(BatteryHealth),
     OneTimeCharge(OneTimeCharge),
     Charger(PowerSource),
     LightsAlwaysOn(LightsAlwaysOn),
@@ -168,7 +168,7 @@ impl std::fmt::Display for SettingValue {
                     write!(f, "Disable")
                 }
             }
-            SettingValue::BatteryWear(health) => write!(f, "{}", health),
+            SettingValue::BatteryHealth(health) => write!(f, "{}", health),
             SettingValue::OneTimeCharge(mode) => write!(f, "{:?}", mode),
             SettingValue::Charger(source) => write!(f, "{}", source),
             SettingValue::LightsAlwaysOn(lights) => write!(f, "{:?}", lights),
@@ -232,8 +232,8 @@ mod tests {
         )
         .unwrap();
         assert_eq!(
-            SettingValue::BatteryWear(health).to_string(),
-            "4.2% (69.0 / 72.0 Wh)"
+            SettingValue::BatteryHealth(health).to_string(),
+            "95.8% (69.0 / 72.0 Wh)"
         );
     }
 

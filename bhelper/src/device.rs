@@ -268,10 +268,10 @@ impl BladeDevice {
                 let care = command::get_battery_charge_limit(&self.inner)?;
                 Ok(SettingValue::BatteryCare(care))
             }
-            Setting::BatteryWear => {
+            Setting::BatteryHealth => {
                 let health = librazer::battery::read_battery_health()
-                    .ok_or_else(|| Error::FeatureNotSupported("battery-wear".to_string()))?;
-                Ok(SettingValue::BatteryWear(health))
+                    .ok_or_else(|| Error::FeatureNotSupported("battery-health".to_string()))?;
+                Ok(SettingValue::BatteryHealth(health))
             }
             Setting::OneTimeCharge => {
                 if !self.supports("battery-care") {
@@ -355,9 +355,9 @@ impl BladeDevice {
                 }
                 command::set_battery_charge_limit(&self.inner, care)?;
             }
-            SettingValue::BatteryWear(_) => {
+            SettingValue::BatteryHealth(_) => {
                 return Err(Error::FeatureNotSupported(
-                    "battery-wear is read-only".to_string(),
+                    "battery-health is read-only".to_string(),
                 ));
             }
             SettingValue::OneTimeCharge(mode) => {

@@ -1,4 +1,4 @@
-//! Cross-platform battery health / wear telemetry (zero USB HID traffic).
+//! Cross-platform battery health (remaining full-charge capacity) telemetry (zero USB HID traffic).
 //!
 //! - **Windows**: queries the ACPI battery class driver via `SetupDiGetClassDevsW` +
 //!   `IOCTL_BATTERY_QUERY_TAG` + `IOCTL_BATTERY_QUERY_INFORMATION` (`BatteryInformation`).
@@ -23,7 +23,7 @@ pub enum CapacityUnit {
     Relative,
 }
 
-/// System battery wear and capacity readout.
+/// System battery health (remaining full-charge capacity vs. design capacity) readout.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct BatteryHealth {
     /// Current full-charged capacity (in [`Self::unit`], typically mWh).
@@ -32,8 +32,8 @@ pub struct BatteryHealth {
     pub designed_capacity: u64,
     /// Unit of `full_charged_capacity` and `designed_capacity`.
     pub unit: CapacityUnit,
-    /// Computed wear percentage (`0.0..=100.0`), clamped so over-spec batteries report `0.0`.
-    pub wear_percent: f64,
+    /// Remaining capacity percentage (`0.0..=100.0`), clamped so over-spec batteries report `100.0`.
+    pub health_percent: f64,
     /// Battery cycle count if reported by the OS/firmware (`> 0`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cycle_count: Option<u32>,
@@ -43,7 +43,7 @@ impl BatteryHealth {
     /// Computes [`BatteryHealth`] from full-charged and factory design capacities.
     ///
     /// Returns `None` if either capacity is `0` or the Windows unknown sentinel (`u32::MAX`).
-    /// Batteries whose full-charged capacity exceeds designed capacity report `0.0%` wear.
+    /// Batteries whose full-charged capacity exceeds designed capacity report `100.0%` health.
     pub fn from_capacities(
         full_charged_capacity: u64,
         designed_capacity: u64,
@@ -57,15 +57,20 @@ impl BatteryHealth {
         {
             return None;
         }
-        let wear = ((1.0 - (full_charged_capacity as f64 / designed_capacity as f64)) * 100.0)
-            .clamp(0.0, 100.0);
+        let ratio = full_charged_capacity as f64 / designed_capacity as f64;
+        let health = (ratio * 100.0).clamp(0.0, 100.0);
         Some(Self {
             full_charged_capacity,
             designed_capacity,
             unit,
-            wear_percent: wear,
+            health_percent: health,
             cycle_count: cycle_count.filter(|&c| c > 0),
         })
+    }
+
+    /// Estimated battery wear percentage (`100.0 - health_percent`, clamped to `0.0..=100.0`).
+    pub fn wear_percent(&self) -> f64 {
+        (100.0 - self.health_percent).clamp(0.0, 100.0)
     }
 
     /// Full-charged capacity in watt-hours (`Wh`), if reported in milliwatt-hours.
@@ -93,9 +98,9 @@ impl fmt::Display for BatteryHealth {
             (Some(full_wh), Some(design_wh)) => write!(
                 f,
                 "{:.1}% ({:.1} / {:.1} Wh)",
-                self.wear_percent, full_wh, design_wh
+                self.health_percent, full_wh, design_wh
             ),
-            _ => write!(f, "{:.1}%", self.wear_percent),
+            _ => write!(f, "{:.1}%", self.health_percent),
         }
     }
 }
@@ -431,27 +436,30 @@ mod tests {
             None
         );
 
-        // Over-spec new battery clamps cleanly to 0.0% wear
+        // Over-spec new battery clamps cleanly to 100.0% health (0.0% wear)
         let fresh =
             BatteryHealth::from_capacities(72400, 72000, CapacityUnit::MilliwattHours, Some(0))
                 .unwrap();
-        assert_eq!(fresh.wear_percent, 0.0);
+        assert_eq!(fresh.health_percent, 100.0);
+        assert_eq!(fresh.wear_percent(), 0.0);
         assert_eq!(fresh.cycle_count, None);
-        assert_eq!(fresh.to_string(), "0.0% (72.4 / 72.0 Wh)");
+        assert_eq!(fresh.to_string(), "100.0% (72.4 / 72.0 Wh)");
 
         // Typical worn battery
         let worn =
             BatteryHealth::from_capacities(68976, 72000, CapacityUnit::MilliwattHours, Some(42))
                 .unwrap();
-        assert!((worn.wear_percent - 4.2).abs() < 1e-6);
+        assert!((worn.health_percent - 95.8).abs() < 1e-6);
+        assert!((worn.wear_percent() - 4.2).abs() < 1e-6);
         assert_eq!(worn.cycle_count, Some(42));
-        assert_eq!(worn.to_string(), "4.2% (69.0 / 72.0 Wh)");
+        assert_eq!(worn.to_string(), "95.8% (69.0 / 72.0 Wh)");
 
         // Relative capacity units omit Wh breakdown
         let rel = BatteryHealth::from_capacities(92, 100, CapacityUnit::Relative, None).unwrap();
-        assert!((rel.wear_percent - 8.0).abs() < 1e-6);
+        assert!((rel.health_percent - 92.0).abs() < 1e-6);
+        assert!((rel.wear_percent() - 8.0).abs() < 1e-6);
         assert_eq!(rel.full_charged_wh(), None);
-        assert_eq!(rel.to_string(), "8.0%");
+        assert_eq!(rel.to_string(), "92.0%");
     }
 
     #[test]
@@ -485,7 +493,7 @@ mod tests {
         assert_eq!(health.full_charged_capacity, 68976);
         assert_eq!(health.designed_capacity, 72000);
         assert_eq!(health.cycle_count, Some(37));
-        assert_eq!(health.to_string(), "4.2% (69.0 / 72.0 Wh)");
+        assert_eq!(health.to_string(), "95.8% (69.0 / 72.0 Wh)");
 
         let _ = fs::remove_dir_all(&root);
     }
@@ -515,8 +523,8 @@ mod tests {
 
         let rel = read_sysfs_power_supply(&root_rel).expect("should fall back to Relative");
         assert_eq!(rel.unit, CapacityUnit::Relative);
-        assert!((rel.wear_percent - 10.0).abs() < 1e-6);
-        assert_eq!(rel.to_string(), "10.0%");
+        assert!((rel.health_percent - 90.0).abs() < 1e-6);
+        assert_eq!(rel.to_string(), "90.0%");
         let _ = fs::remove_dir_all(&root_rel);
     }
 }

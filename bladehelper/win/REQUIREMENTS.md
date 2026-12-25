@@ -58,7 +58,7 @@ All sections and individual controls are strictly capability-gated from the devi
 3. **Battery Charge Limit** *(shown when supported)*:
    - Fluent-style slider whose accent-colored track fill shows **current battery charge %** (0–100%), while the circular drag thumb tracks smoothly in 1% increments while dragging (immune to background telemetry polls), previews the rounded 5% / `Off (100%)` value live in the section header, and snaps/commits to 50–80% in 5% steps (or 100% = Off at `>= 90%`) on pointer release (keyboard-accessible via arrow/`Home`/`End` keys).
    - `Once: 100%` button at the right edge stays visible and disabled when charge limit is Off (preventing slider width jumps mid-drag) and is hidden only on devices without battery-care support.
-   - Caption row underneath displays battery wear (`Battery wear: X.X% (full / design Wh)` via `librazer::battery::read_battery_health()`, cached for 60s to avoid SetupDi churn) on the left and `"One-time charge 100%"` on the right when active.
+   - Caption row underneath displays battery health (`Battery health: XX.X% (full / design Wh)` via `librazer::battery::read_battery_health()`, cached for 60s to avoid SetupDi churn) on the left and `"One-time charge 100%"` on the right when active.
    - Right-aligned live charge % and charging/draining wattage (`97% · +18.4 W` / `-11.2 W` via Windows ACPI `CallNtPowerInformation(SystemBatteryState)`, rejecting unknown `u32::MAX` sentinels), polled only while visible.
 4. **Laptop Display** *(shown only when the internal panel supports multiple refresh rates)*:
    - Toggle between lowest (e.g. `60Hz`) and maximum (e.g. `120Hz` / `240Hz`) refresh rate on the built-in panel via Windows Display APIs (`QueryDisplayConfig` / `SetDisplayConfig`).

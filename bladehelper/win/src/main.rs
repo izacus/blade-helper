@@ -668,7 +668,7 @@ mod app {
         ui.set_one_time_charge(snap.one_time_charge == Some(OneTimeCharge::Enable));
         ui.set_battery_power_text(SharedString::from(bat.power_text.clone()));
         ui.set_battery_charge_pct(bat.charge_percent.unwrap_or(0) as i32);
-        ui.set_battery_wear_text(SharedString::from(bat.wear_text.clone()));
+        ui.set_battery_health_text(SharedString::from(bat.health_text.clone()));
 
         if let Some(b) = snap.keyboard_brightness {
             ui.set_keyboard_brightness(b as i32);

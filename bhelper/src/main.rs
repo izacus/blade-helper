@@ -76,7 +76,7 @@ fn cmd_get(setting: SettingName, json: bool) -> Result<()> {
         SettingName::FnKey => ("Fn Key Row", Setting::FnKeyMode),
         SettingName::Logo => ("Logo Mode", Setting::LogoMode),
         SettingName::BatteryCare => ("Battery Care", Setting::BatteryCare),
-        SettingName::BatteryWear => ("Battery Wear", Setting::BatteryWear),
+        SettingName::BatteryHealth => ("Battery Health", Setting::BatteryHealth),
         SettingName::OneTimeCharge => ("One-Time Charge", Setting::OneTimeCharge),
         SettingName::Charger => ("Power Source", Setting::Charger),
         SettingName::LightsAlwaysOn => ("Lights Always On", Setting::LightsAlwaysOn),

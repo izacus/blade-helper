@@ -10,8 +10,8 @@ pub struct BatteryTelemetry {
     pub power_text: String,
     /// Current battery charge percentage (`0..=100`), if a battery is present and capacity is valid.
     pub charge_percent: Option<u8>,
-    /// Formatted battery wear readout (e.g. `"Battery wear: 4.2% (69.0 / 72.0 Wh)"`), or `""` if unavailable.
-    pub wear_text: String,
+    /// Formatted battery health readout (e.g. `"Battery health: 95.8% (69.0 / 72.0 Wh)"`), or `""` if unavailable.
+    pub health_text: String,
 }
 
 /// Computes battery charge percentage (`0..=100`) from ACPI remaining and max capacity.
@@ -26,9 +26,9 @@ pub fn compute_battery_percent(remaining_capacity: u32, max_capacity: u32) -> Op
 }
 
 /// Formats a [`BatteryHealth`] readout as a concise caption string for the battery section.
-pub fn format_battery_wear(health: Option<BatteryHealth>) -> String {
+pub fn format_battery_health(health: Option<BatteryHealth>) -> String {
     match health {
-        Some(h) => format!("Battery wear: {}", h),
+        Some(h) => format!("Battery health: {}", h),
         None => String::new(),
     }
 }
@@ -58,31 +58,31 @@ pub fn format_battery_power_mw(rate_mw: i32, charging: bool, discharging: bool) 
 }
 
 #[cfg(windows)]
-fn read_cached_battery_wear_text() -> String {
+fn read_cached_battery_health_text() -> String {
     use std::sync::Mutex;
     use std::time::{Duration, Instant};
 
-    const WEAR_CACHE_TTL: Duration = Duration::from_secs(60);
-    static WEAR_CACHE: Mutex<Option<(Instant, String)>> = Mutex::new(None);
+    const HEALTH_CACHE_TTL: Duration = Duration::from_secs(60);
+    static HEALTH_CACHE: Mutex<Option<(Instant, String)>> = Mutex::new(None);
 
-    if let Ok(guard) = WEAR_CACHE.lock() {
+    if let Ok(guard) = HEALTH_CACHE.lock() {
         if let Some((ts, ref cached)) = *guard {
-            if ts.elapsed() < WEAR_CACHE_TTL {
+            if ts.elapsed() < HEALTH_CACHE_TTL {
                 return cached.clone();
             }
         }
     }
 
-    let wear = format_battery_wear(librazer::battery::read_battery_health());
-    if !wear.is_empty() {
-        if let Ok(mut guard) = WEAR_CACHE.lock() {
-            *guard = Some((Instant::now(), wear.clone()));
+    let health = format_battery_health(librazer::battery::read_battery_health());
+    if !health.is_empty() {
+        if let Ok(mut guard) = HEALTH_CACHE.lock() {
+            *guard = Some((Instant::now(), health.clone()));
         }
     }
-    wear
+    health
 }
 
-/// Reads live battery charge percentage, charging/draining wattage, and battery wear from Windows
+/// Reads live battery charge percentage, charging/draining wattage, and battery health from Windows
 /// ACPI via `CallNtPowerInformation(SystemBatteryState)` and `librazer::battery::read_battery_health`
 /// (zero USB HID traffic).
 #[cfg(windows)]
@@ -112,7 +112,7 @@ pub fn read_battery_telemetry() -> BatteryTelemetry {
                 state.Discharging != 0,
             ),
             charge_percent: compute_battery_percent(state.RemainingCapacity, state.MaxCapacity),
-            wear_text: read_cached_battery_wear_text(),
+            health_text: read_cached_battery_health_text(),
         }
     }
 }

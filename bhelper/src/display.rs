@@ -277,7 +277,7 @@ fn print_state_lines(state: &DeviceState) {
     }
 
     if let Some(health) = state.battery_health {
-        println!("{} {}", "Battery Wear:".dimmed(), health);
+        println!("{} {}", "Battery Health:".dimmed(), health);
     }
 
     if let Some(source) = state.power_source {
