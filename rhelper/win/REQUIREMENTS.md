@@ -69,3 +69,15 @@ All sections and individual controls are strictly capability-gated from the devi
    - Settings are stored globally for the entire device (all users) in `%ProgramData%\rhelper\daemon.toml` (`C:\ProgramData\rhelper\daemon.toml`).
    - All reading and writing of configuration is owned exclusively by `rhelper-daemon` (including when running as a `LocalSystem` Windows Service); `rhelper-win` never reads or writes the config file directly and updates settings solely via IPC (`UpdateConfig`).
    - `%ProgramData%\rhelper` and `daemon.toml` use a protected Windows DACL (`D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)`) with inheritance disabled so only `SYSTEM` and `Administrators` have access — blocking standard users, `LocalService`, `NetworkService`, and other virtual service accounts from reading or modifying the config.
+
+## Power Efficiency (Key Requirement)
+
+Power efficiency is a **core design goal** of both `rhelper-daemon` and `rhelper-win` — the background helper must have negligible impact on battery life and must not prevent CPU deep C-states, Modern Standby (`S0ix`), or USB Selective Suspend:
+
+1. **Event-Driven Power Monitoring (Zero Idle USB Polling)**:
+   - `rhelper-daemon` must **not** continuously poll the USB HID EC on a timer to detect AC ↔ Battery changes.
+   - On Windows, it must subscribe to OS power-source change notifications (`GUID_ACDC_POWER_SOURCE` via `PowerSettingRegisterNotification` with `DEVICE_NOTIFY_CALLBACK`, plus suspend/resume notifications), querying the EC only on startup, on actual OS power transitions, and on explicit IPC requests from the UI.
+   - Polling is permitted only as a fallback if OS power-notification registration fails.
+2. **Zero Idle UI Activity**:
+   - When the `rhelper-win` popup is hidden in the system tray, it must perform **zero** IPC/USB telemetry requests and minimize background timer wakeups (preferring event-driven wakeups for tray clicks, menu actions, and single-instance signals rather than tight polling loops).
+   - Periodic telemetry refreshes run **only** while the popup window is actively visible.
