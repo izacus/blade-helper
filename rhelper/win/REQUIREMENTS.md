@@ -42,9 +42,12 @@
 
 ## Functional Controls
 
-1. **Split Plugged-In vs. On-Battery Power Profiles**:
+1. **Decoupled Plugged-In vs. On-Battery Power Profiles**:
    - **Plugged In** section (`Silent`, `Balanced`, `Performance`, `Custom`) with right-aligned CPU fan RPM and active power-source badge (`USB-C` / AC) when plugged in.
    - **On Battery** section (`Battery Saver`, `Battery Balanced`) with right-aligned GPU fan RPM and an `ACTIVE` badge when on battery.
+   - Plugged-In and On-Battery performance modes are **decoupled** and configurable independently:
+     - Clicking a mode in the **currently active** power state updates the saved preference and immediately applies it to the EC.
+     - Clicking a mode in the **inactive** power state (e.g., clicking `Battery Saver` while plugged in, or `Performance` while on battery) **does not** switch the EC to an invalid mode — it only persists that preference for the next AC ↔ Battery transition.
    - Clearly marks both the currently active EC mode and the remembered default profile for each power state.
    - Automatic switching between Plugged-In and On-Battery profiles is always active in `rhelper-daemon` (no manual auto-switch toggle needed in the UI).
 2. **Fan Control**:

@@ -65,7 +65,7 @@ component ModeTile inherits Rectangle {
         : root.active ? root.active-tint
         : touch.has-hover ? Theme.tile-hover
         : Theme.tile;
-    border-width: (root.active || fs.has-focus) ? 2px : 1px;
+    border-width: (root.active || fs.has-focus) ? 2px : (root.default-selected ? 1.5px : 1px);
     border-color: fs.has-focus ? Theme.focus-ring
         : root.active ? root.active-color
         : root.default-selected ? Theme.border-default
@@ -439,7 +439,7 @@ export component MainWindow inherits Window {
                             ModeTile {
                                 label: "Silent";
                                 icon-commands: "M 5 19 C 5 11 11 5 19 5 C 19 13 13 19 5 19 Z M 5 19 L 13 11";
-                                active: root.perf-mode-index == 2;
+                                active: !root.on-battery && root.perf-mode-index == 2;
                                 default-selected: root.ac-profile-index == 2;
                                 active-color: Theme.accent-green;
                                 active-tint: Theme.tint-green;
@@ -447,14 +447,16 @@ export component MainWindow inherits Window {
                                 clicked => {
                                     root.ac-profile-index = 2;
                                     root.auto-switch-changed(true, 2, root.battery-profile-index);
-                                    root.perf-mode-selected(2);
+                                    if (!root.on-battery) {
+                                        root.perf-mode-selected(2);
+                                    }
                                 }
                             }
 
                             ModeTile {
                                 label: "Balanced";
                                 icon-commands: "M 4 17 A 9 9 0 1 1 20 17 M 12 14 L 16 9 M 12 14 A 1.5 1.5 0 1 0 12 14.01";
-                                active: root.perf-mode-index == 0;
+                                active: !root.on-battery && root.perf-mode-index == 0;
                                 default-selected: root.ac-profile-index == 0;
                                 active-color: Theme.accent-blue;
                                 active-tint: Theme.tint-blue;
@@ -462,14 +464,16 @@ export component MainWindow inherits Window {
                                 clicked => {
                                     root.ac-profile-index = 0;
                                     root.auto-switch-changed(true, 0, root.battery-profile-index);
-                                    root.perf-mode-selected(0);
+                                    if (!root.on-battery) {
+                                        root.perf-mode-selected(0);
+                                    }
                                 }
                             }
 
                             if root.has-performance-mode: ModeTile {
                                 label: "Performance";
                                 icon-commands: "M 13 2 L 4 14 H 11 L 10 22 L 20 10 H 13 Z";
-                                active: root.perf-mode-index == 1;
+                                active: !root.on-battery && root.perf-mode-index == 1;
                                 default-selected: root.ac-profile-index == 1;
                                 active-color: Theme.accent-red;
                                 active-tint: Theme.tint-red;
@@ -477,14 +481,16 @@ export component MainWindow inherits Window {
                                 clicked => {
                                     root.ac-profile-index = 1;
                                     root.auto-switch-changed(true, 1, root.battery-profile-index);
-                                    root.perf-mode-selected(1);
+                                    if (!root.on-battery) {
+                                        root.perf-mode-selected(1);
+                                    }
                                 }
                             }
 
                             ModeTile {
                                 label: "Custom";
                                 icon-commands: "M 4 6 H 20 M 4 12 H 20 M 4 18 H 20 M 8 4 V 8 M 16 10 V 14 M 11 16 V 20";
-                                active: root.perf-mode-index == 3;
+                                active: !root.on-battery && root.perf-mode-index == 3;
                                 default-selected: root.ac-profile-index == 3;
                                 active-color: Theme.accent-amber;
                                 active-tint: Theme.tint-amber;
@@ -492,7 +498,9 @@ export component MainWindow inherits Window {
                                 clicked => {
                                     root.ac-profile-index = 3;
                                     root.auto-switch-changed(true, 3, root.battery-profile-index);
-                                    root.perf-mode-selected(3);
+                                    if (!root.on-battery) {
+                                        root.perf-mode-selected(3);
+                                    }
                                 }
                             }
                         }
@@ -519,7 +527,7 @@ export component MainWindow inherits Window {
                             ModeTile {
                                 label: "Battery Saver";
                                 icon-commands: "M 6 19 C 6 11 11 6 18 6 C 18 13 13 19 6 19 Z M 12 10 L 10 14 H 14 L 12 18";
-                                active: root.perf-mode-index == 4;
+                                active: root.on-battery && root.perf-mode-index == 4;
                                 default-selected: root.battery-profile-index == 0;
                                 active-color: Theme.accent-green;
                                 active-tint: Theme.tint-green;
@@ -527,14 +535,16 @@ export component MainWindow inherits Window {
                                 clicked => {
                                     root.battery-profile-index = 0;
                                     root.auto-switch-changed(true, root.ac-profile-index, 0);
-                                    root.perf-mode-selected(4);
+                                    if (root.on-battery) {
+                                        root.perf-mode-selected(4);
+                                    }
                                 }
                             }
 
                             ModeTile {
                                 label: "Battery Balanced";
                                 icon-commands: "M 4 17 A 9 9 0 1 1 20 17 M 12 14 L 15 9";
-                                active: root.perf-mode-index == 5;
+                                active: root.on-battery && root.perf-mode-index == 5;
                                 default-selected: root.battery-profile-index == 1;
                                 active-color: Theme.accent-blue;
                                 active-tint: Theme.tint-blue;
@@ -542,7 +552,9 @@ export component MainWindow inherits Window {
                                 clicked => {
                                     root.battery-profile-index = 1;
                                     root.auto-switch-changed(true, root.ac-profile-index, 1);
-                                    root.perf-mode-selected(5);
+                                    if (root.on-battery) {
+                                        root.perf-mode-selected(5);
+                                    }
                                 }
                             }
                         }
