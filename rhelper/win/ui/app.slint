@@ -273,13 +273,21 @@ export component MainWindow inherits Window {
     in property <string> active-mode-label: "Unknown";
     in property <string> status-message: "";
 
-    // Feature flags
+    // Feature flags (every section & tile gated so no empty/unsupported UI appears)
+    in property <bool> has-plugged-in-section: true;
+    in property <bool> has-silent-mode: true;
+    in property <bool> has-balanced-mode: true;
+    in property <bool> has-performance-mode: true;
+    in property <bool> has-custom-mode: true;
+    in property <bool> has-battery-section: true;
+    in property <bool> has-battery-saver-mode: true;
+    in property <bool> has-battery-balanced-mode: true;
+    in property <bool> has-fan-section: true;
+    in property <bool> has-battery-care: true;
+    in property <bool> has-keyboard-section: true;
     in property <bool> has-kbd-backlight: true;
     in property <bool> has-fn-key-row: true;
     in property <bool> has-lid-logo: true;
-    in property <bool> has-battery-care: true;
-    in property <bool> has-performance-mode: true;
-    in property <bool> has-battery-modes: true;
 
     // Performance mode (0=Balanced, 1=Performance, 2=Silent, 3=Custom, 4=BatterySaver, 5=BatteryBalanced)
     in-out property <int> perf-mode-index: 0;
@@ -418,7 +426,7 @@ export component MainWindow inherits Window {
                 }
 
                 // ─── Plugged In Performance Profiles ───────────────────────
-                SectionCard {
+                if root.has-plugged-in-section: SectionCard {
                     VerticalLayout {
                         padding: 10px;
                         spacing: 8px;
@@ -433,7 +441,7 @@ export component MainWindow inherits Window {
                         HorizontalLayout {
                             spacing: 7px;
 
-                            ModeTile {
+                            if root.has-silent-mode: ModeTile {
                                 label: "Silent";
                                 icon-commands: "M 5 19 C 5 11 11 5 19 5 C 19 13 13 19 5 19 Z M 5 19 L 13 11";
                                 active: !root.on-battery && root.perf-mode-index == 2;
@@ -450,7 +458,7 @@ export component MainWindow inherits Window {
                                 }
                             }
 
-                            ModeTile {
+                            if root.has-balanced-mode: ModeTile {
                                 label: "Balanced";
                                 icon-commands: "M 4 17 A 9 9 0 1 1 20 17 M 12 14 L 16 9 M 12 14 A 1.5 1.5 0 1 0 12 14.01";
                                 active: !root.on-battery && root.perf-mode-index == 0;
@@ -484,7 +492,7 @@ export component MainWindow inherits Window {
                                 }
                             }
 
-                            ModeTile {
+                            if root.has-custom-mode: ModeTile {
                                 label: "Custom";
                                 icon-commands: "M 4 6 H 20 M 4 12 H 20 M 4 18 H 20 M 8 4 V 8 M 16 10 V 14 M 11 16 V 20";
                                 active: !root.on-battery && root.perf-mode-index == 3;
@@ -505,7 +513,7 @@ export component MainWindow inherits Window {
                 }
 
                 // ─── On Battery Performance Profiles ───────────────────────
-                if root.has-battery-modes: SectionCard {
+                if root.has-battery-section: SectionCard {
                     VerticalLayout {
                         padding: 10px;
                         spacing: 8px;
@@ -520,7 +528,7 @@ export component MainWindow inherits Window {
                         HorizontalLayout {
                             spacing: 7px;
 
-                            ModeTile {
+                            if root.has-battery-saver-mode: ModeTile {
                                 label: "Battery Saver";
                                 icon-commands: "M 6 19 C 6 11 11 6 18 6 C 18 13 13 19 6 19 Z M 12 10 L 10 14 H 14 L 12 18";
                                 active: root.on-battery && root.perf-mode-index == 4;
@@ -537,7 +545,7 @@ export component MainWindow inherits Window {
                                 }
                             }
 
-                            ModeTile {
+                            if root.has-battery-balanced-mode: ModeTile {
                                 label: "Battery Balanced";
                                 icon-commands: "M 4 17 A 9 9 0 1 1 20 17 M 12 14 L 15 9";
                                 active: root.on-battery && root.perf-mode-index == 5;
@@ -558,7 +566,7 @@ export component MainWindow inherits Window {
                 }
 
                 // ─── Fan Control ───────────────────────────────────────────
-                SectionCard {
+                if root.has-fan-section: SectionCard {
                     VerticalLayout {
                         padding: 10px;
                         spacing: 7px;
@@ -693,7 +701,7 @@ export component MainWindow inherits Window {
                 }
 
                 // ─── Laptop Keyboard ───────────────────────────────────────
-                if root.has-kbd-backlight || root.has-fn-key-row: SectionCard {
+                if root.has-keyboard-section: SectionCard {
                     VerticalLayout {
                         padding: 10px;
                         spacing: 7px;

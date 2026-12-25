@@ -42,6 +42,8 @@
 
 ## Functional Controls
 
+All sections and individual controls are strictly capability-gated from the device's `Descriptor` / probed features (`UiCapabilities`): if a capability is unavailable on a given laptop, its section or control is hidden so no empty or broken sections ever appear.
+
 1. **Decoupled Plugged-In vs. On-Battery Power Profiles**:
    - **Plugged In** section (`Silent`, `Balanced`, `Performance`, `Custom`) with active power-source badge (`USB-C` / AC) when plugged in.
    - **On Battery** section (`Battery Saver`, `Battery Balanced`) with an `ACTIVE` badge when on battery.

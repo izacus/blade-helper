@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod capabilities;
 mod tray;
 
 #[cfg(not(windows))]
@@ -9,6 +10,7 @@ fn main() {
 
 #[cfg(windows)]
 mod app {
+    use crate::capabilities::UiCapabilities;
     use crate::tray::create_tray;
     use librazer::types::{
         BatteryChargeLimit, FanMode, FnKeyMode, LogoMode, MaxFanSpeedMode, OneTimeCharge, PerfMode,
@@ -280,15 +282,21 @@ mod app {
         ));
         ui.set_on_battery(snap.power_source == Some(PowerSource::Battery));
 
-        ui.set_has_kbd_backlight(snap.features.iter().any(|f| f == "kbd-backlight"));
-        ui.set_has_fn_key_row(snap.features.iter().any(|f| f == "fn-key-row"));
-        ui.set_has_lid_logo(snap.features.iter().any(|f| f == "lid-logo"));
-        ui.set_has_battery_care(snap.features.iter().any(|f| f == "battery-care"));
-        ui.set_has_performance_mode(snap.supported_perf_modes.contains(&PerfMode::Performance));
-        ui.set_has_battery_modes(
-            snap.supported_perf_modes.contains(&PerfMode::BatterySaver)
-                || snap.supported_perf_modes.contains(&PerfMode::BatteryBalanced),
-        );
+        let caps = UiCapabilities::from_snapshot(snap);
+        ui.set_has_plugged_in_section(caps.has_plugged_in_section);
+        ui.set_has_silent_mode(caps.has_silent_mode);
+        ui.set_has_balanced_mode(caps.has_balanced_mode);
+        ui.set_has_performance_mode(caps.has_performance_mode);
+        ui.set_has_custom_mode(caps.has_custom_mode);
+        ui.set_has_battery_section(caps.has_battery_section);
+        ui.set_has_battery_saver_mode(caps.has_battery_saver_mode);
+        ui.set_has_battery_balanced_mode(caps.has_battery_balanced_mode);
+        ui.set_has_fan_section(caps.has_fan_section);
+        ui.set_has_battery_care(caps.has_battery_care_section);
+        ui.set_has_keyboard_section(caps.has_keyboard_section);
+        ui.set_has_kbd_backlight(caps.has_kbd_backlight);
+        ui.set_has_fn_key_row(caps.has_fn_key_row);
+        ui.set_has_lid_logo(caps.has_lighting_section);
 
         if let Some(mode) = snap.perf_mode {
             ui.set_perf_mode_index(perf_mode_to_index(mode));
