@@ -190,8 +190,19 @@ pub(crate) fn run_daemon_loop(shutdown: Arc<AtomicBool>) {
         }
     };
 
+    struct ActiveIpcGuard(Arc<std::sync::atomic::AtomicUsize>);
+    impl Drop for ActiveIpcGuard {
+        fn drop(&mut self) {
+            self.0.fetch_sub(1, Ordering::SeqCst);
+        }
+    }
+
     const MAX_CONCURRENT_IPC: usize = 8;
     let active_ipc = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    #[cfg(windows)]
+    let mut last_reject_log = std::time::Instant::now() - std::time::Duration::from_secs(60);
+    #[cfg(windows)]
+    let mut suppressed_rejects: u64 = 0;
 
     while !shutdown.load(Ordering::Relaxed) {
         match listener.accept() {
@@ -204,17 +215,30 @@ pub(crate) fn run_daemon_loop(shutdown: Arc<AtomicBool>) {
                     Ok(client_path) if ipc::is_authorized_client_exe(&daemon_exe, &client_path) => {
                     }
                     Ok(client_path) => {
-                        warn!(
-                            "Rejected unauthorized IPC client: {}",
-                            client_path.display()
-                        );
+                        if last_reject_log.elapsed() >= std::time::Duration::from_secs(5) {
+                            warn!(
+                                "Rejected unauthorized IPC client: {} (suppressed {} prior warnings)",
+                                client_path.display(),
+                                suppressed_rejects
+                            );
+                            last_reject_log = std::time::Instant::now();
+                            suppressed_rejects = 0;
+                        } else {
+                            suppressed_rejects += 1;
+                        }
                         continue;
                     }
                     Err(e) => {
-                        warn!(
-                            "Rejected IPC client (could not identify peer process): {}",
-                            e
-                        );
+                        if last_reject_log.elapsed() >= std::time::Duration::from_secs(5) {
+                            warn!(
+                                "Rejected IPC client (could not identify peer process): {} (suppressed {} prior warnings)",
+                                e, suppressed_rejects
+                            );
+                            last_reject_log = std::time::Instant::now();
+                            suppressed_rejects = 0;
+                        } else {
+                            suppressed_rejects += 1;
+                        }
                         continue;
                     }
                 }
@@ -223,9 +247,10 @@ pub(crate) fn run_daemon_loop(shutdown: Arc<AtomicBool>) {
                     continue;
                 }
                 active_ipc.fetch_add(1, Ordering::SeqCst);
-                let active_guard = active_ipc.clone();
+                let active_guard = ActiveIpcGuard(active_ipc.clone());
                 let ctrl = controller.clone();
                 std::thread::spawn(move || {
+                    let _guard = active_guard;
                     if let Err(e) = ipc::handle_connection(stream, |req| match ctrl.lock() {
                         Ok(mut c) => c.handle_request(req),
                         Err(_) => bladehelper_core::Response::Error {
@@ -238,11 +263,11 @@ pub(crate) fn run_daemon_loop(shutdown: Arc<AtomicBool>) {
                             warn!("IPC connection error: {}", e);
                         }
                     }
-                    active_guard.fetch_sub(1, Ordering::SeqCst);
                 });
             }
             Err(e) => {
                 warn!("IPC accept error: {}", e);
+                std::thread::sleep(std::time::Duration::from_millis(50));
             }
         }
     }

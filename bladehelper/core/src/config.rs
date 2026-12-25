@@ -75,8 +75,24 @@ impl DaemonConfig {
             .map(|dirs| dirs.config_dir().join("daemon.toml"))
     }
 
-    /// Loads config from `path`, returning defaults if the file doesn't exist.
+    /// Loads config from `path`, returning defaults if the file doesn't exist or is a reparse point.
     pub fn load_from(path: &PathBuf) -> Self {
+        if let Some(parent) = path.parent() {
+            if parent.exists() && reject_reparse_point(parent).is_err() {
+                log::warn!(
+                    "Refusing to load config from reparse-point directory {}",
+                    parent.display()
+                );
+                return Self::default();
+            }
+        }
+        if path.exists() && reject_reparse_point(path).is_err() {
+            log::warn!(
+                "Refusing to load config from reparse-point file {}",
+                path.display()
+            );
+            return Self::default();
+        }
         match fs::read_to_string(path) {
             Ok(contents) => toml::from_str(&contents).unwrap_or_default(),
             Err(_) => Self::default(),
@@ -108,14 +124,8 @@ impl DaemonConfig {
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent)?;
             reject_reparse_point(parent)?;
-            // Restrict directory before writing when running elevated
-            if let Err(e) = restrict_path_permissions(parent) {
-                log::warn!(
-                    "Could not restrict permissions on config dir {}: {}",
-                    parent.display(),
-                    e
-                );
-            }
+            // Fail closed when elevated: never write config into a directory we couldn't lock down
+            restrict_path_permissions(parent)?;
         }
         if path.exists() {
             reject_reparse_point(path)?;
@@ -128,11 +138,8 @@ impl DaemonConfig {
         }
         fs::write(&tmp_path, body)?;
         if let Err(e) = restrict_path_permissions(&tmp_path) {
-            log::warn!(
-                "Could not restrict permissions on temp config file {}: {}",
-                tmp_path.display(),
-                e
-            );
+            let _ = fs::remove_file(&tmp_path);
+            return Err(e);
         }
         fs::rename(&tmp_path, path)?;
         Ok(())
@@ -212,11 +219,11 @@ fn reject_reparse_point(path: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
-/// Protected Windows SDDL: disables ACL inheritance from `%ProgramData%` and grants
-/// Full Access exclusively to `SYSTEM` (`SY`) and `Administrators` (`BA`), blocking
-/// standard users, `LocalService`, `NetworkService`, and other virtual service accounts.
+/// Protected Windows SDDL: sets Owner/Group to `SYSTEM`, disables ACL inheritance from
+/// `%ProgramData%`, and grants Full Access exclusively to `SYSTEM` (`SY`) and `Administrators`
+/// (`BA`), blocking standard users, `LocalService`, `NetworkService`, and other services.
 #[cfg(windows)]
-pub const RESTRICTED_SDDL: &str = "D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)";
+pub const RESTRICTED_SDDL: &str = "O:SYG:SYD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)";
 
 /// Returns `true` if the current Windows process is running elevated (Administrator or `SYSTEM`).
 #[cfg(windows)]
@@ -272,8 +279,9 @@ pub fn restrict_path_permissions(path: &Path) -> std::io::Result<()> {
         SDDL_REVISION_1, SE_FILE_OBJECT,
     };
     use windows_sys::Win32::Security::{
-        GetSecurityDescriptorDacl, ACL, DACL_SECURITY_INFORMATION,
-        PROTECTED_DACL_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR,
+        GetSecurityDescriptorDacl, GetSecurityDescriptorOwner, ACL, DACL_SECURITY_INFORMATION,
+        OWNER_SECURITY_INFORMATION, PROTECTED_DACL_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR,
+        PSID,
     };
 
     let sddl_wide: Vec<u16> = OsStr::new(RESTRICTED_SDDL)
@@ -308,15 +316,38 @@ pub fn restrict_path_permissions(path: &Path) -> std::io::Result<()> {
             return Err(err);
         }
 
-        let status = SetNamedSecurityInfoW(
-            path_wide.as_mut_ptr(),
-            SE_FILE_OBJECT,
-            DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION,
-            ptr::null_mut(),
-            ptr::null_mut(),
-            dacl,
-            ptr::null_mut(),
-        );
+        let mut owner: PSID = ptr::null_mut();
+        let mut owner_defaulted: i32 = 0;
+        let _ = GetSecurityDescriptorOwner(sd, &mut owner, &mut owner_defaulted);
+
+        // Apply both Owner=SYSTEM and protected DACL (prevents pre-creator WRITE_DAC bypass).
+        // If running as an elevated admin without SeRestorePrivilege, fall back to setting DACL only.
+        let mut status = if !owner.is_null() {
+            SetNamedSecurityInfoW(
+                path_wide.as_mut_ptr(),
+                SE_FILE_OBJECT,
+                OWNER_SECURITY_INFORMATION
+                    | DACL_SECURITY_INFORMATION
+                    | PROTECTED_DACL_SECURITY_INFORMATION,
+                owner,
+                ptr::null_mut(),
+                dacl,
+                ptr::null_mut(),
+            )
+        } else {
+            1
+        };
+        if status != ERROR_SUCCESS {
+            status = SetNamedSecurityInfoW(
+                path_wide.as_mut_ptr(),
+                SE_FILE_OBJECT,
+                DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION,
+                ptr::null_mut(),
+                ptr::null_mut(),
+                dacl,
+                ptr::null_mut(),
+            );
+        }
         LocalFree(sd);
 
         if status != ERROR_SUCCESS {

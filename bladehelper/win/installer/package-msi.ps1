@@ -40,7 +40,7 @@ if (-not $SkipBuild) {
     Write-Host "Building release binaries (bladehelper-daemon, bladehelper-win)..." -ForegroundColor Cyan
     Push-Location $repoRoot
     try {
-        cargo build --release --package bladehelper-daemon --package bladehelper-win
+        cargo build --release --locked --package bladehelper-daemon --package bladehelper-win
         if ($LASTEXITCODE -ne 0) {
             throw "cargo build --release failed with exit code $LASTEXITCODE"
         }

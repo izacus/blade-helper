@@ -23,9 +23,8 @@ jobs:
       - name: Install Linux dependencies
         run: sudo apt-get update && sudo apt-get install -y libudev-dev pkg-config
       - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
       - name: Build release binary (bhelper)
-        run: cargo build --release --package bhelper
+        run: cargo build --release --locked --package bhelper
       - name: Stage Linux artifacts
         run: |
           mkdir -p dist
@@ -46,11 +45,10 @@ jobs:
         with:
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
       - name: Install WiX Toolset v5
         run: dotnet tool install --global wix --version 5.0.2
       - name: Build release binaries
-        run: cargo build --release --package bhelper --package bladehelper-daemon --package bladehelper-win
+        run: cargo build --release --locked --package bhelper --package bladehelper-daemon --package bladehelper-win
       - name: Build Windows MSI installer
         shell: pwsh
         run: .\bladehelper\win\installer\package-msi.ps1 -SkipBuild

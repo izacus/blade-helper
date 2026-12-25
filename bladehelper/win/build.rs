@@ -7,7 +7,12 @@ fn main() {
 
         if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
             println!("cargo:rerun-if-changed=assets/bladehelper.ico");
-            let ver = env!("CARGO_PKG_VERSION");
+            let ver = format!(
+                "{}.{}.{}.0",
+                env!("CARGO_PKG_VERSION_MAJOR"),
+                env!("CARGO_PKG_VERSION_MINOR"),
+                env!("CARGO_PKG_VERSION_PATCH")
+            );
             let mut res = winresource::WindowsResource::new();
             res.set_icon("assets/bladehelper.ico");
             res.set_language(0x0409);
@@ -27,7 +32,7 @@ fn main() {
             res.set_manifest(&format!(
                 r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
-  <assemblyIdentity version="{ver}.0" processorArchitecture="*" name="razer-laptop-tools.BladeHelper.Win" type="win32"/>
+  <assemblyIdentity version="{ver}" processorArchitecture="*" name="razer-laptop-tools.BladeHelper.Win" type="win32"/>
   <description>BladeHelper — Razer Laptop Control UI</description>
   <trustInfo xmlns="urn:schemas-microsoft-com:asm.v3">
     <security>

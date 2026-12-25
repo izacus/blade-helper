@@ -21,7 +21,7 @@ pub fn map_event_type(level: log::Level) -> u16 {
 }
 
 /// Formats a `log::Record` for the Windows Event Log, safely truncating oversized messages
-/// and stripping interior NUL bytes.
+/// by UTF-16 code units (below `ReportEventW`'s 31,839-`WCHAR` limit) and stripping interior NUL bytes.
 pub fn format_event_message(target: &str, message: &str) -> String {
     let mut formatted = if target.is_empty() {
         message.to_string()
@@ -31,11 +31,18 @@ pub fn format_event_message(target: &str, message: &str) -> String {
     if formatted.contains('\0') {
         formatted = formatted.replace('\0', " ");
     }
-    if formatted.chars().count() > MAX_EVENT_MESSAGE_CHARS {
-        let mut truncated: String = formatted
-            .chars()
-            .take(MAX_EVENT_MESSAGE_CHARS.saturating_sub(3))
-            .collect();
+    if formatted.encode_utf16().count() > MAX_EVENT_MESSAGE_CHARS {
+        let budget = MAX_EVENT_MESSAGE_CHARS.saturating_sub(3);
+        let mut truncated = String::new();
+        let mut utf16_len = 0usize;
+        for ch in formatted.chars() {
+            let need = ch.len_utf16();
+            if utf16_len + need > budget {
+                break;
+            }
+            truncated.push(ch);
+            utf16_len += need;
+        }
         truncated.push_str("...");
         truncated
     } else {
