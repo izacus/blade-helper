@@ -55,3 +55,9 @@
    - Gray status caption underneath reading `"One-time charge 100%"` whenever one-time charge is enabled.
 4. **Laptop Keyboard & Lid Logo** *(shown per supported features)*:
    - Keyboard backlight brightness slider (0–100%), right-aligned `FN-Lock` (`F1–F12` vs. `Media`) pill toggle, Lid Logo mode pills (`Off`, `Static`, `Breathing`), and a `"Disable lid light on battery"` checkbox that automatically turns off the lid light on battery and restores its previous mode when plugged back in.
+
+## Configuration & Persistence
+
+1. **Machine-Wide Storage**:
+   - Settings are stored globally for the entire device (all users) in `%ProgramData%\rhelper\daemon.toml` (`C:\ProgramData\rhelper\daemon.toml`).
+   - All reading and writing of configuration is owned exclusively by `rhelper-daemon` (including when running as a `LocalSystem` Windows Service); `rhelper-win` never reads or writes the config file directly and updates settings solely via IPC (`UpdateConfig`).

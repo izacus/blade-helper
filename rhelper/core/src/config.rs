@@ -1,3 +1,4 @@
+#[cfg(not(windows))]
 use directories::ProjectDirs;
 use librazer::types::{LogoMode, PerfMode};
 use serde::{Deserialize, Serialize};
@@ -57,7 +58,20 @@ impl Default for DaemonConfig {
 }
 
 impl DaemonConfig {
+    /// Returns the default OS-specific machine-wide config file path.
+    ///
+    /// On Windows, uses `%ProgramData%\rhelper\daemon.toml` so settings are shared across all
+    /// users and accessible to `rhelper-daemon` when running as a Windows Service (`LocalSystem`).
+    #[cfg(windows)]
+    pub fn default_path() -> Option<PathBuf> {
+        let base = std::env::var_os("ProgramData")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from(r"C:\ProgramData"));
+        Some(base.join("rhelper").join("daemon.toml"))
+    }
+
     /// Returns the default OS-specific config file path.
+    #[cfg(not(windows))]
     pub fn default_path() -> Option<PathBuf> {
         ProjectDirs::from("com", "razer-laptop-tools", "rhelper")
             .map(|dirs| dirs.config_dir().join("daemon.toml"))
@@ -125,5 +139,13 @@ mod tests {
         assert_eq!(parsed.battery_perf_mode, PerfMode::BatterySaver);
         assert!(!parsed.disable_lid_logo_on_battery);
         assert_eq!(parsed.saved_lid_logo_mode, None);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn test_default_path_uses_program_data() {
+        let path = DaemonConfig::default_path().expect("ProgramData path should resolve");
+        assert_eq!(path.file_name().unwrap(), "daemon.toml");
+        assert_eq!(path.parent().unwrap().file_name().unwrap(), "rhelper");
     }
 }
