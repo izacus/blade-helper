@@ -256,7 +256,34 @@ fn test_controller_pause_and_resume_lifecycle() {
     // Resuming transitions back to active once
     assert!(ctrl.resume_from_paused());
     assert!(!ctrl.is_paused());
+    assert!(!ctrl.is_inert());
     assert!(!ctrl.resume_from_paused());
+}
+
+#[test]
+fn test_controller_suspend_goes_inert_and_respects_user_pause_on_resume() {
+    let mut ctrl = DeviceController::new_unconnected(DaemonConfig::default());
+    assert!(!ctrl.is_inert());
+    assert!(!ctrl.is_suspended());
+
+    // Entering S0 sleep makes daemon inert (reusing the same inert guard as UI-exit pause)
+    ctrl.handle_system_suspend();
+    assert!(ctrl.is_suspended());
+    assert!(ctrl.is_inert());
+
+    // Non-lifecycle IPC is rejected while suspended without re-opening USB HID
+    assert!(matches!(
+        ctrl.handle_request(bladehelper_core::Request::GetStatus),
+        bladehelper_core::Response::Error { .. }
+    ));
+
+    // If user had also exited UI (paused == true), waking from sleep clears suspended
+    // but keeps the daemon paused/inert
+    ctrl.enter_paused_mode();
+    ctrl.handle_system_resume();
+    assert!(!ctrl.is_suspended());
+    assert!(ctrl.is_paused());
+    assert!(ctrl.is_inert());
 }
 
 #[test]

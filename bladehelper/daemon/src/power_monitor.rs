@@ -17,6 +17,8 @@ pub const PBT_POWERSETTINGCHANGE: u32 = 0x8013;
 pub enum PowerEventKind {
     /// AC ↔ Battery power source changed.
     PowerSourceChanged,
+    /// System entering sleep, Modern Standby (S0), or hibernate — release USB handle & go inert.
+    SystemSuspended,
     /// System resumed from sleep, Modern Standby, or hibernate.
     SystemResumed,
 }
@@ -32,10 +34,55 @@ pub fn classify_power_event(event_type: u32) -> Option<PowerEventKind> {
     }
 }
 
+/// Stateful filter that suppresses `PBT_POWERSETTINGCHANGE` (AC ↔ Battery) notifications
+/// while the system is suspended in S0 Modern Standby / sleep, preventing unnecessary USB
+/// HID wakeups or lighting/profile changes while asleep. On wake (`PBT_APMRESUMEAUTOMATIC`
+/// / `PBT_APMRESUMESUSPEND`), clears the suspended flag and emits `SystemResumed` so the
+/// daemon reconciles all EC states for the current power source.
+#[derive(Debug, Default)]
+pub struct PowerEventFilter {
+    suspended: bool,
+}
+
+impl PowerEventFilter {
+    pub const fn new() -> Self {
+        Self { suspended: false }
+    }
+
+    pub const fn is_suspended(&self) -> bool {
+        self.suspended
+    }
+
+    /// Processes a raw Windows `PBT_*` power broadcast event and returns whether the daemon
+    /// should dispatch a [`PowerEventKind`] now.
+    pub fn on_raw_event(&mut self, event_type: u32) -> Option<PowerEventKind> {
+        match event_type {
+            PBT_APMSUSPEND => {
+                self.suspended = true;
+                None
+            }
+            PBT_APMRESUMEAUTOMATIC | PBT_APMRESUMESUSPEND => {
+                self.suspended = false;
+                Some(PowerEventKind::SystemResumed)
+            }
+            PBT_POWERSETTINGCHANGE => {
+                if self.suspended {
+                    None
+                } else {
+                    Some(PowerEventKind::PowerSourceChanged)
+                }
+            }
+            _ => None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum MonitorSignal {
     #[cfg_attr(not(windows), allow(dead_code))]
     Event(PowerEventKind),
+    #[cfg_attr(not(windows), allow(dead_code))]
+    Suspended,
     Shutdown,
 }
 
@@ -75,14 +122,20 @@ impl PowerMonitor {
                         while let Ok(sig) = rx.recv() {
                             match sig {
                                 MonitorSignal::Shutdown => break,
+                                MonitorSignal::Suspended => {
+                                    debug!("System entering suspend/S0 sleep; placing daemon into inert standby until resume");
+                                    on_event(PowerEventKind::SystemSuspended);
+                                }
                                 MonitorSignal::Event(mut kind) => {
                                     // Interruptible coalesce window: give USB/EC extra time to settle after resume/hibernate
                                     let mut deadline = std::time::Instant::now()
                                         + Duration::from_millis(match kind {
                                             PowerEventKind::SystemResumed => 1000,
                                             PowerEventKind::PowerSourceChanged => 250,
+                                            PowerEventKind::SystemSuspended => 0,
                                         });
                                     let mut stop = false;
+                                    let mut canceled_by_suspend = false;
                                     loop {
                                         let now = std::time::Instant::now();
                                         if now >= deadline {
@@ -91,6 +144,14 @@ impl PowerMonitor {
                                         match rx.recv_timeout(deadline - now) {
                                             Ok(MonitorSignal::Shutdown) => {
                                                 stop = true;
+                                                break;
+                                            }
+                                            Ok(MonitorSignal::Suspended)
+                                            | Ok(MonitorSignal::Event(
+                                                PowerEventKind::SystemSuspended,
+                                            )) => {
+                                                debug!("System entered suspend during coalesce window; canceling pending {:?}", kind);
+                                                canceled_by_suspend = true;
                                                 break;
                                             }
                                             Ok(MonitorSignal::Event(
@@ -114,6 +175,10 @@ impl PowerMonitor {
                                     }
                                     if stop || shutdown.load(Ordering::Relaxed) {
                                         break;
+                                    }
+                                    if canceled_by_suspend {
+                                        on_event(PowerEventKind::SystemSuspended);
+                                        continue;
                                     }
                                     debug!("Dispatching power event: {:?}", kind);
                                     on_event(kind);
@@ -192,7 +257,7 @@ impl Drop for PowerMonitor {
 
 #[cfg(windows)]
 mod win {
-    use super::{classify_power_event, MonitorSignal};
+    use super::{MonitorSignal, PowerEventFilter, PBT_APMSUSPEND};
     use log::warn;
     use std::ffi::c_void;
     use std::ptr;
@@ -207,13 +272,18 @@ mod win {
     use windows_sys::Win32::System::SystemServices::GUID_ACDC_POWER_SOURCE;
     use windows_sys::Win32::UI::WindowsAndMessaging::DEVICE_NOTIFY_CALLBACK;
 
+    struct CallbackState {
+        tx: Sender<MonitorSignal>,
+        filter: PowerEventFilter,
+    }
+
     pub struct RegistrationGuard {
         power_handle: HPOWERNOTIFY,
         suspend_handle: HPOWERNOTIFY,
         // Heap-allocated parameter block kept alive across the entire registration
         _params: Box<DEVICE_NOTIFY_SUBSCRIBE_PARAMETERS>,
-        // Mutex-wrapped sender is Sync so concurrent OS thread-pool callbacks are sound
-        _ctx: *mut Mutex<Sender<MonitorSignal>>,
+        // Mutex-wrapped state is Sync so concurrent OS thread-pool callbacks are sound
+        _ctx: *mut Mutex<CallbackState>,
     }
 
     // RegistrationGuard is only moved to the owning PowerMonitor thread and dropped once.
@@ -252,10 +322,13 @@ mod win {
         _setting: *const c_void,
     ) -> u32 {
         if !context.is_null() {
-            if let Some(kind) = classify_power_event(event_type) {
-                let tx_lock = &*(context as *const Mutex<Sender<MonitorSignal>>);
-                if let Ok(tx) = tx_lock.lock() {
-                    let _ = tx.send(MonitorSignal::Event(kind));
+            let state_lock = &*(context as *const Mutex<CallbackState>);
+            if let Ok(mut state) = state_lock.lock() {
+                if event_type == PBT_APMSUSPEND {
+                    let _ = state.filter.on_raw_event(event_type);
+                    let _ = state.tx.send(MonitorSignal::Suspended);
+                } else if let Some(kind) = state.filter.on_raw_event(event_type) {
+                    let _ = state.tx.send(MonitorSignal::Event(kind));
                 }
             }
         }
@@ -265,7 +338,10 @@ mod win {
     pub fn register_notifications(
         tx: Sender<MonitorSignal>,
     ) -> Result<RegistrationGuard, std::io::Error> {
-        let ctx_ptr = Box::into_raw(Box::new(Mutex::new(tx)));
+        let ctx_ptr = Box::into_raw(Box::new(Mutex::new(CallbackState {
+            tx,
+            filter: PowerEventFilter::new(),
+        })));
         let mut params = Box::new(DEVICE_NOTIFY_SUBSCRIBE_PARAMETERS {
             Callback: Some(power_callback),
             Context: ctx_ptr.cast(),

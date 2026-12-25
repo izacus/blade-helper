@@ -158,6 +158,7 @@ pub(crate) fn run_daemon_loop(shutdown: Arc<AtomicBool>) {
         if let Ok(mut ctrl) = poll_ctrl.lock() {
             match kind {
                 PowerEventKind::PowerSourceChanged => ctrl.poll_power_source(),
+                PowerEventKind::SystemSuspended => ctrl.handle_system_suspend(),
                 PowerEventKind::SystemResumed => ctrl.handle_system_resume(),
             }
         }

@@ -282,6 +282,7 @@ pub struct DeviceController {
     fan_rpm_range: (u16, u16),
     last_power_source: Option<PowerSource>,
     paused: bool,
+    suspended: bool,
     hardware_cache: HardwareCache,
     pub config: DaemonConfig,
 }
@@ -296,6 +297,7 @@ impl DeviceController {
             fan_rpm_range: (2000, 5000),
             last_power_source: None,
             paused: false,
+            suspended: false,
             hardware_cache: HardwareCache::load(),
             config,
         };
@@ -314,6 +316,7 @@ impl DeviceController {
             fan_rpm_range: (2000, 5000),
             last_power_source: None,
             paused: false,
+            suspended: false,
             hardware_cache: HardwareCache::default(),
             config,
         }
@@ -322,6 +325,17 @@ impl DeviceController {
     /// Returns `true` when the daemon has backed off into inert standby mode (after UI Exit).
     pub fn is_paused(&self) -> bool {
         self.paused
+    }
+
+    /// Returns `true` when the system is currently suspended in S0 Modern Standby / sleep.
+    pub fn is_suspended(&self) -> bool {
+        self.suspended
+    }
+
+    /// Returns `true` whenever the daemon should be completely inert (either paused by UI Exit
+    /// or suspended in S0 sleep), avoiding all USB HID traffic and EC mutations.
+    pub fn is_inert(&self) -> bool {
+        self.paused || self.suspended
     }
 
     /// Marks the controller as paused/inert and releases any open USB HID device handle.
@@ -441,8 +455,11 @@ impl DeviceController {
 
     /// Polls power source (`0x078c`) and switches performance mode / lid logo on AC ↔ Battery transitions.
     pub fn poll_power_source(&mut self) {
-        if self.paused {
-            debug!("Ignoring power-source event while daemon is paused/inert");
+        if self.is_inert() {
+            debug!(
+                "Ignoring power-source event while daemon is inert (paused={}, suspended={})",
+                self.paused, self.suspended
+            );
             return;
         }
         if !self.try_connect() {
@@ -583,10 +600,10 @@ impl DeviceController {
     /// Reconciles all daemon-managed EC states (Normal device mode, performance mode for
     /// the current power source, and lid logo state) on startup or after waking from sleep/hibernate.
     pub fn reconcile_state(&mut self, reason: &str) {
-        if self.paused {
+        if self.is_inert() {
             debug!(
-                "Skipping {} state reconciliation while daemon is paused/inert",
-                reason
+                "Skipping {} state reconciliation while daemon is inert (paused={}, suspended={})",
+                reason, self.paused, self.suspended
             );
             return;
         }
@@ -663,11 +680,21 @@ impl DeviceController {
         self.last_power_source = Some(current);
     }
 
+    /// Places the controller into inert standby when entering S0 Modern Standby / sleep:
+    /// drops the USB HID device handle cleanly without sending any EC packets so the USB
+    /// controller can power down, and suppresses all daemon activity until system resume.
+    pub fn handle_system_suspend(&mut self) {
+        info!("System entering sleep/S0 standby; releasing USB HID handle and going inert");
+        self.suspended = true;
+        self.device = None;
+    }
+
     /// Reconnects to the USB HID device and restores configured EC states (performance mode
     /// and lid logo) after waking from sleep, Modern Standby, or hibernate.
     pub fn handle_system_resume(&mut self) {
+        self.suspended = false;
         if self.paused {
-            debug!("Ignoring system resume while daemon is paused/inert");
+            debug!("Ignoring system resume while daemon is paused by UI exit");
             return;
         }
         info!("System resumed from sleep/hibernate; reconnecting and restoring EC state");
@@ -825,9 +852,14 @@ impl DeviceController {
             };
         }
 
-        if self.paused {
+        if self.is_inert() {
+            let reason = if self.suspended {
+                "System is suspended; daemon is inert until resume"
+            } else {
+                "Daemon is paused; start BladeHelper UI to re-enable control"
+            };
             return Response::Error {
-                message: "Daemon is paused; start BladeHelper UI to re-enable control".to_string(),
+                message: reason.to_string(),
             };
         }
 

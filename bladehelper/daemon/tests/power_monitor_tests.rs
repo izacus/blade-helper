@@ -1,8 +1,8 @@
 #[cfg(windows)]
 use bladehelper_daemon::power_monitor::PowerMonitor;
 use bladehelper_daemon::power_monitor::{
-    classify_power_event, PowerEventKind, PBT_APMRESUMEAUTOMATIC, PBT_APMRESUMESUSPEND,
-    PBT_APMSUSPEND, PBT_POWERSETTINGCHANGE,
+    classify_power_event, PowerEventFilter, PowerEventKind, PBT_APMRESUMEAUTOMATIC,
+    PBT_APMRESUMESUSPEND, PBT_APMSUSPEND, PBT_POWERSETTINGCHANGE,
 };
 #[cfg(windows)]
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -28,6 +28,46 @@ fn test_classify_power_event_filters_and_distinguishes_resume() {
     // Must not wake USB when entering suspend/hibernate
     assert_eq!(classify_power_event(PBT_APMSUSPEND), None);
     assert_eq!(classify_power_event(0), None);
+}
+
+#[test]
+fn test_power_event_filter_suppresses_ac_battery_events_during_s0_sleep() {
+    let mut filter = PowerEventFilter::new();
+    assert!(!filter.is_suspended());
+
+    // Normal awake state dispatches AC/Battery transitions
+    assert_eq!(
+        filter.on_raw_event(PBT_POWERSETTINGCHANGE),
+        Some(PowerEventKind::PowerSourceChanged)
+    );
+
+    // Entering S0 Modern Standby / sleep suppresses subsequent power-source events
+    assert_eq!(filter.on_raw_event(PBT_APMSUSPEND), None);
+    assert!(filter.is_suspended());
+    assert_eq!(filter.on_raw_event(PBT_POWERSETTINGCHANGE), None);
+    assert_eq!(filter.on_raw_event(PBT_POWERSETTINGCHANGE), None);
+
+    // Waking clears suspended state and emits SystemResumed so daemon reconciles EC state
+    assert_eq!(
+        filter.on_raw_event(PBT_APMRESUMEAUTOMATIC),
+        Some(PowerEventKind::SystemResumed)
+    );
+    assert!(!filter.is_suspended());
+
+    // After wake, AC/Battery transitions work normally again
+    assert_eq!(
+        filter.on_raw_event(PBT_POWERSETTINGCHANGE),
+        Some(PowerEventKind::PowerSourceChanged)
+    );
+
+    // Same behavior for user-triggered resume (PBT_APMRESUMESUSPEND)
+    assert_eq!(filter.on_raw_event(PBT_APMSUSPEND), None);
+    assert_eq!(filter.on_raw_event(PBT_POWERSETTINGCHANGE), None);
+    assert_eq!(
+        filter.on_raw_event(PBT_APMRESUMESUSPEND),
+        Some(PowerEventKind::SystemResumed)
+    );
+    assert!(!filter.is_suspended());
 }
 
 #[cfg(windows)]
