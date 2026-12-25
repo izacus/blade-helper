@@ -4,6 +4,7 @@ use crate::settings::{
     SettingValue,
 };
 use colored::*;
+use librazer::probe::ProbeReport;
 use librazer::types::PerfMode;
 
 fn build_json_device_info(device: &BladeDevice) -> JsonDeviceInfo {
@@ -73,6 +74,86 @@ pub fn print_probed_device_info_json(device: &BladeDevice, state: &DeviceState) 
         detected_settings: JsonDeviceState::from(state),
     };
     println!("{}", serde_json::to_string_pretty(&output).unwrap());
+}
+
+pub fn print_probe_report(report: &ProbeReport) {
+    println!("{}", "Razer Device Probe Report".bold().cyan());
+    println!("{}", "─".repeat(50).dimmed());
+    println!("  {}      {}", "Name:".dimmed(), report.device_name);
+    println!("  {}     {}", "Model:".dimmed(), report.model);
+    println!(
+        "  {}   {:04x}:{:04x}",
+        "VID:PID:".dimmed(),
+        report.vid,
+        report.pid
+    );
+    println!("  {}  {}", "USB Node:".dimmed(), report.usb_path);
+    if let Some(fw) = &report.firmware {
+        println!("  {}  {}", "Firmware:".dimmed(), fw);
+    } else {
+        println!("  {}  {}", "Firmware:".dimmed(), "(unavailable)".dimmed());
+    }
+    let range_src = if report.fan_rpm_range_probed {
+        "EC 0x0d83"
+    } else {
+        "default fallback"
+    };
+    println!(
+        "  {} {}-{} RPM ({})",
+        "Fan Range:".dimmed(),
+        report.fan_rpm_range.0,
+        report.fan_rpm_range.1,
+        range_src.dimmed()
+    );
+    if let Some(ps) = &report.power_source {
+        println!("  {}     {}", "Power:".dimmed(), ps);
+    }
+    println!(
+        "  {} {}",
+        "In Database:".dimmed(),
+        if report.already_supported {
+            "Yes".green()
+        } else {
+            "No (new device)".yellow()
+        }
+    );
+
+    println!();
+    println!("{}", "Feature Probes:".bold().cyan());
+    for probe in &report.probes {
+        let icon = if probe.supported {
+            "✓".green()
+        } else {
+            "✗".red()
+        };
+        println!(
+            "  {} {:<16} {}",
+            icon,
+            probe.feature,
+            probe.detail.dimmed()
+        );
+    }
+
+    println!();
+    println!(
+        "{}",
+        "Suggested librazer/src/descriptor.rs entry:".bold().cyan()
+    );
+    println!("{}", report.descriptor_snippet());
+}
+
+pub fn print_probe_report_json(report: &ProbeReport) {
+    #[derive(serde::Serialize)]
+    struct JsonProbeOutput<'a> {
+        #[serde(flatten)]
+        report: &'a ProbeReport,
+        descriptor_snippet: String,
+    }
+    let out = JsonProbeOutput {
+        report,
+        descriptor_snippet: report.descriptor_snippet(),
+    };
+    println!("{}", serde_json::to_string_pretty(&out).unwrap());
 }
 
 pub fn print_status(device: &BladeDevice, state: &DeviceState) {

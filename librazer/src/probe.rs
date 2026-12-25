@@ -1,0 +1,330 @@
+use crate::command;
+use crate::descriptor::SUPPORTED;
+use crate::device::Device;
+use crate::error::{RazerError, Result};
+use crate::feature;
+use crate::types::FanZone;
+
+use log::debug;
+use serde::Serialize;
+#[cfg(target_os = "linux")]
+use std::fs;
+
+#[cfg(target_os = "windows")]
+fn read_device_name() -> Option<String> {
+    let hklm = winreg::RegKey::predef(winreg::enums::HKEY_LOCAL_MACHINE);
+    let bios = hklm.open_subkey("HARDWARE\\DESCRIPTION\\System\\BIOS").ok()?;
+    let name: String = bios.get_value("SystemProductName").ok()?;
+    let trimmed = name.trim();
+    if trimmed.is_empty() {
+        None
+    } else {
+        Some(trimmed.to_string())
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn read_device_name() -> Option<String> {
+    let name = fs::read_to_string("/sys/devices/virtual/dmi/id/product_name").ok()?;
+    let trimmed = name.trim();
+    if trimmed.is_empty() {
+        None
+    } else {
+        Some(trimmed.to_string())
+    }
+}
+
+#[cfg(not(any(target_os = "windows", target_os = "linux")))]
+fn read_device_name() -> Option<String> {
+    None
+}
+
+/// Checks whether a HID LampArray interface (Usage Page 0x0059) exists for this PID.
+fn has_hid_lamparray(pid: u16) -> bool {
+    hidapi::HidApi::new()
+        .map(|api| {
+            api.device_list().any(|info| {
+                info.vendor_id() == Device::RAZER_VID
+                    && info.product_id() == pid
+                    && info.usage_page() == 0x0059
+            })
+        })
+        .unwrap_or(false)
+}
+
+/// Result of probing a single capability on a Razer laptop.
+#[derive(Debug, Clone, Serialize)]
+pub struct FeatureProbe {
+    pub feature: &'static str,
+    pub supported: bool,
+    pub detail: String,
+}
+
+/// Complete report from probing a connected Razer laptop for codebase support.
+#[derive(Debug, Clone, Serialize)]
+pub struct ProbeReport {
+    pub device_name: String,
+    pub model: String,
+    pub vid: u16,
+    pub pid: u16,
+    pub usb_path: String,
+    pub firmware: Option<String>,
+    pub fan_rpm_range: (u16, u16),
+    pub fan_rpm_range_probed: bool,
+    pub power_source: Option<String>,
+    pub features: Vec<&'static str>,
+    pub probes: Vec<FeatureProbe>,
+    pub already_supported: bool,
+}
+
+impl ProbeReport {
+    /// Formats a copy-paste-ready `Descriptor` entry for `librazer/src/descriptor.rs`.
+    pub fn descriptor_snippet(&self) -> String {
+        let mut features_lines = String::new();
+        for f in &self.features {
+            if let Some(const_path) = feature::const_name(f) {
+                features_lines.push_str(&format!("        {},\n", const_path));
+            }
+        }
+        format!(
+            "Descriptor {{\n    model_number_prefix: \"{}\",\n    name: \"{}\",\n    pid: 0x{:04x},\n    features: &[\n{}    ],\n    fan_rpm_range: ({}, {}),\n}},",
+            self.model,
+            self.device_name.replace('"', "\\\""),
+            self.pid,
+            features_lines,
+            self.fan_rpm_range.0,
+            self.fan_rpm_range.1,
+        )
+    }
+}
+
+/// Probes any connected Razer laptop (recognized or unrecognized) and builds a detailed
+/// [`ProbeReport`] suitable for adding new device support to `librazer/src/descriptor.rs`.
+pub fn probe_device() -> Result<ProbeReport> {
+    let pids = Device::enumerate_pids()?;
+    let model = Device::read_model().unwrap_or_else(|_| "RZ09-UNKNOWN".to_string());
+    let mut last_err = None;
+
+    for pid in &pids {
+        let desc = Device::generic_descriptor(*pid);
+        match Device::new(desc) {
+            Ok(device) => {
+                let device_name = read_device_name()
+                    .or_else(|| device.product_string().map(|s| s.to_string()))
+                    .unwrap_or_else(|| "Razer Blade".to_string());
+
+                let firmware = command::get_firmware_version(&device)
+                    .ok()
+                    .map(|v| v.to_string());
+
+                let (fan_rpm_range, fan_rpm_range_probed) =
+                    match command::get_fan_rpm_limits(&device) {
+                        Ok(limits) => ((limits.min_rpm, limits.max_rpm), true),
+                        Err(_) => (device.info.fan_rpm_range, false),
+                    };
+
+                let power_source = command::get_power_source(&device)
+                    .ok()
+                    .map(|p| p.to_string());
+
+                let mut probes = Vec::new();
+                let mut features = Vec::new();
+
+                // battery-care
+                match command::get_battery_charge_limit(&device) {
+                    Ok(bcl) => {
+                        features.push(feature::BATTERYCARE);
+                        let otc = command::get_one_time_charge(&device)
+                            .map(|m| format!(", one-time charge: {:?}", m))
+                            .unwrap_or_default();
+                        probes.push(FeatureProbe {
+                            feature: feature::BATTERYCARE,
+                            supported: true,
+                            detail: format!(
+                                "{} (limit: {}%){}",
+                                if bcl.enabled { "Enable" } else { "Disable" },
+                                bcl.limit,
+                                otc
+                            ),
+                        });
+                    }
+                    Err(e) => probes.push(FeatureProbe {
+                        feature: feature::BATTERYCARE,
+                        supported: false,
+                        detail: e.to_string(),
+                    }),
+                }
+
+                // fan
+                let actual_z1 = command::get_fan_rpm_actual(&device, FanZone::Zone1).ok();
+                let actual_z2 = command::get_fan_rpm_actual(&device, FanZone::Zone2).ok();
+                let target_z1 = command::get_fan_rpm(&device, FanZone::Zone1).ok();
+                if actual_z1.is_some() || target_z1.is_some() {
+                    features.push(feature::FAN);
+                    let rpm_info = match (actual_z1, actual_z2) {
+                        (Some(z1), Some(z2)) => format!("live: {} / {} RPM", z1, z2),
+                        (Some(z1), None) => format!("live: {} RPM (single-fan)", z1),
+                        _ => format!("target: {} RPM", target_z1.unwrap_or(0)),
+                    };
+                    let range_note = if fan_rpm_range_probed {
+                        format!(", EC limits: {}-{} RPM", fan_rpm_range.0, fan_rpm_range.1)
+                    } else {
+                        String::new()
+                    };
+                    probes.push(FeatureProbe {
+                        feature: feature::FAN,
+                        supported: true,
+                        detail: format!("{}{}", rpm_info, range_note),
+                    });
+                } else {
+                    probes.push(FeatureProbe {
+                        feature: feature::FAN,
+                        supported: false,
+                        detail: "0x0d81 and 0x0d88 unsupported".to_string(),
+                    });
+                }
+
+                // fn-key-row
+                match command::get_fn_key_mode(&device) {
+                    Ok(mode) => {
+                        features.push(feature::FNKEYROW);
+                        probes.push(FeatureProbe {
+                            feature: feature::FNKEYROW,
+                            supported: true,
+                            detail: format!("{:?}", mode),
+                        });
+                    }
+                    Err(e) => probes.push(FeatureProbe {
+                        feature: feature::FNKEYROW,
+                        supported: false,
+                        detail: e.to_string(),
+                    }),
+                }
+
+                // kbd-backlight
+                match command::get_keyboard_brightness(&device) {
+                    Ok(b) => {
+                        features.push(feature::KBDBACKLIGHT);
+                        probes.push(FeatureProbe {
+                            feature: feature::KBDBACKLIGHT,
+                            supported: true,
+                            detail: format!("brightness: {}", b),
+                        });
+                    }
+                    Err(e) => probes.push(FeatureProbe {
+                        feature: feature::KBDBACKLIGHT,
+                        supported: false,
+                        detail: e.to_string(),
+                    }),
+                }
+
+                // kbd-rgb (via native HID LampArray UP:0059 presence)
+                if has_hid_lamparray(*pid) {
+                    features.push(feature::KBDRGB);
+                    probes.push(FeatureProbe {
+                        feature: feature::KBDRGB,
+                        supported: true,
+                        detail: "HID LampArray interface (UP:0059) detected".to_string(),
+                    });
+                } else {
+                    probes.push(FeatureProbe {
+                        feature: feature::KBDRGB,
+                        supported: false,
+                        detail: "no HID LampArray interface (0x030b/0x030a is write-only)"
+                            .to_string(),
+                    });
+                }
+
+                // lid-logo
+                match command::get_logo_mode(&device) {
+                    Ok(mode) => {
+                        features.push(feature::LIDLOGO);
+                        probes.push(FeatureProbe {
+                            feature: feature::LIDLOGO,
+                            supported: true,
+                            detail: format!("{:?}", mode),
+                        });
+                    }
+                    Err(e) => probes.push(FeatureProbe {
+                        feature: feature::LIDLOGO,
+                        supported: false,
+                        detail: e.to_string(),
+                    }),
+                }
+
+                // perf
+                match command::get_perf_mode(&device) {
+                    Ok((perf, fan)) => {
+                        features.push(feature::PERF);
+                        probes.push(FeatureProbe {
+                            feature: feature::PERF,
+                            supported: true,
+                            detail: format!("{:?} (Fan: {:?})", perf, fan),
+                        });
+                    }
+                    Err(e) => probes.push(FeatureProbe {
+                        feature: feature::PERF,
+                        supported: false,
+                        detail: e.to_string(),
+                    }),
+                }
+
+                let already_supported = SUPPORTED
+                    .iter()
+                    .any(|d| d.pid == *pid || model.starts_with(d.model_number_prefix));
+
+                return Ok(ProbeReport {
+                    device_name,
+                    model,
+                    vid: Device::RAZER_VID,
+                    pid: *pid,
+                    usb_path: device.path().to_string(),
+                    firmware,
+                    fan_rpm_range,
+                    fan_rpm_range_probed,
+                    power_source,
+                    features,
+                    probes,
+                    already_supported,
+                });
+            }
+            Err(e) => {
+                debug!("Failed to open PID 0x{:04X}: {}", pid, e);
+                last_err = Some(e);
+            }
+        }
+    }
+
+    Err(last_err.unwrap_or(RazerError::UnsupportedModel { model, pids }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_probe_report_descriptor_snippet() {
+        let report = ProbeReport {
+            device_name: "Razer Blade 16\" (2025)".to_string(),
+            model: "RZ09-0540".to_string(),
+            vid: 0x1532,
+            pid: 0x02c9,
+            usb_path: "/dev/hidraw0".to_string(),
+            firmware: Some("1.2.0.0".to_string()),
+            fan_rpm_range: (2300, 5700),
+            fan_rpm_range_probed: true,
+            power_source: Some("USB-C".to_string()),
+            features: vec![feature::BATTERYCARE, feature::FAN, feature::PERF],
+            probes: vec![],
+            already_supported: false,
+        };
+        let snippet = report.descriptor_snippet();
+        assert!(snippet.contains("model_number_prefix: \"RZ09-0540\""));
+        assert!(snippet.contains("name: \"Razer Blade 16\\\" (2025)\""));
+        assert!(snippet.contains("pid: 0x02c9"));
+        assert!(snippet.contains("feature::BATTERYCARE,"));
+        assert!(snippet.contains("feature::FAN,"));
+        assert!(snippet.contains("feature::PERF,"));
+        assert!(snippet.contains("fan_rpm_range: (2300, 5700)"));
+    }
+}

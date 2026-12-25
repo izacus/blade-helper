@@ -2,6 +2,7 @@ pub mod command;
 pub mod device;
 pub mod error;
 pub mod feature;
+pub mod probe;
 pub mod types;
 
 pub mod descriptor;

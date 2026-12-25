@@ -45,6 +45,7 @@ fn run(cli: Cli) -> Result<()> {
         Commands::Get { setting } => cmd_get(setting, json)?,
         Commands::Set { setting } => cmd_set(setting, json)?,
         Commands::Info => cmd_info(json)?,
+        Commands::ProbeDevice => cmd_probe_device(json)?,
         Commands::Config { action } => cmd_config(action, json)?,
     }
 
@@ -178,6 +179,16 @@ fn cmd_info(json: bool) -> Result<()> {
                 display::print_probed_device_info(&device, &state);
             }
         }
+    }
+    Ok(())
+}
+
+fn cmd_probe_device(json: bool) -> Result<()> {
+    let report = librazer::probe::probe_device()?;
+    if json {
+        display::print_probe_report_json(&report);
+    } else {
+        display::print_probe_report(&report);
     }
     Ok(())
 }

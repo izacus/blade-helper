@@ -29,6 +29,10 @@ pub struct Device {
     device: hidapi::HidDevice,
     /// Device descriptor containing model info and supported features.
     pub info: Descriptor,
+    /// OS-specific USB HID device node path.
+    path: String,
+    /// USB HID product string reported by the device, if available.
+    product_string: Option<String>,
 }
 
 // Read the model id and clip to conform with https://mysupport.razer.com/app/answers/detail/a_id/5481
@@ -78,11 +82,42 @@ pub struct ProbedDevice {
 }
 
 impl Device {
-    const RAZER_VID: u16 = 0x1532;
+    pub(crate) const RAZER_VID: u16 = 0x1532;
 
     /// Returns a reference to the device descriptor.
     pub fn info(&self) -> &Descriptor {
         &self.info
+    }
+
+    /// Returns the OS-specific USB HID device path that was opened.
+    pub fn path(&self) -> &str {
+        &self.path
+    }
+
+    /// Returns the USB HID product string reported by the device, if available.
+    pub fn product_string(&self) -> Option<&str> {
+        self.product_string.as_deref()
+    }
+
+    /// Enumerates connected Razer USB HID product IDs.
+    pub(crate) fn enumerate_pids() -> Result<Vec<u16>> {
+        let pids: Vec<u16> = hidapi::HidApi::new()?
+            .device_list()
+            .filter(|info| info.vendor_id() == Device::RAZER_VID)
+            .map(|info| info.product_id())
+            .collect::<std::collections::HashSet<_>>()
+            .into_iter()
+            .collect();
+
+        if pids.is_empty() {
+            return Err(RazerError::NoDevicesFound);
+        }
+        Ok(pids)
+    }
+
+    /// Reads the laptop model number prefix from BIOS/DMI.
+    pub(crate) fn read_model() -> Result<String> {
+        read_device_model()
     }
 
     /// Creates a new Device with the specified descriptor.
@@ -111,6 +146,8 @@ impl Device {
                             return Ok(Device {
                                 device,
                                 info: descriptor.clone(),
+                                path: path.to_string_lossy().into_owned(),
+                                product_string: info.product_string().map(|s| s.to_string()),
                             });
                         }
                         Err(e) => {

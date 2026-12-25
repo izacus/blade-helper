@@ -53,6 +53,21 @@ const fn contains(array: &[&str], value: &str) -> bool {
     false
 }
 
+/// Returns the Rust constant path (e.g., `"feature::BATTERYCARE"`) for a feature name.
+pub fn const_name(feature: &str) -> Option<&'static str> {
+    match feature {
+        BATTERYCARE => Some("feature::BATTERYCARE"),
+        LIDLOGO => Some("feature::LIDLOGO"),
+        LIGHTSALWAYSON => Some("feature::LIGHTSALWAYSON"),
+        KBDBACKLIGHT => Some("feature::KBDBACKLIGHT"),
+        KBDRGB => Some("feature::KBDRGB"),
+        FNKEYROW => Some("feature::FNKEYROW"),
+        FAN => Some("feature::FAN"),
+        PERF => Some("feature::PERF"),
+        _ => None,
+    }
+}
+
 /// Validates that all feature strings are in the supported list.
 /// Called at compile time from descriptor.rs.
 pub const fn validate_features(features: &[&str]) {
@@ -94,5 +109,17 @@ mod tests {
     fn test_validate_features_accepts_valid() {
         // Should not panic
         validate_features(&["battery-care", "fan", "perf"]);
+    }
+
+    #[test]
+    fn test_const_name_covers_all_features() {
+        for f in ALL_FEATURES {
+            assert!(
+                const_name(f).is_some(),
+                "Missing const_name mapping for feature {}",
+                f
+            );
+        }
+        assert_eq!(const_name("unknown"), None);
     }
 }

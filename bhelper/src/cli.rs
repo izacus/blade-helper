@@ -58,6 +58,9 @@ pub enum Commands {
     /// Show device information
     Info,
 
+    /// Probe a connected Razer laptop to discover its USB node, firmware, and supported features
+    ProbeDevice,
+
     /// Manage configuration
     Config {
         #[command(subcommand)]
@@ -360,5 +363,15 @@ mod tests {
                 }
             }
         ));
+    }
+
+    #[test]
+    fn test_cli_parse_probe_device() {
+        let cli = Cli::try_parse_from(["bhelper", "probe-device"]).unwrap();
+        assert!(matches!(cli.command, Commands::ProbeDevice));
+
+        let cli = Cli::try_parse_from(["bhelper", "--json", "probe-device"]).unwrap();
+        assert!(cli.json);
+        assert!(matches!(cli.command, Commands::ProbeDevice));
     }
 }
