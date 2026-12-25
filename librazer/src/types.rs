@@ -200,11 +200,16 @@ pub enum FnKeyMode {
 }
 
 /// Detected power source / charger type reported by `0x078c`.
+///
+/// Byte 0 is a bitmask of connected power inputs:
+/// - `0x00`: Battery (no external power)
+/// - `0x02` (bit 1): USB-C PD charger (right port)
+/// - `0x04` (bit 2): USB-C PD charger (left port)
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum PowerSource {
     /// Running on battery (`0x00`)
     Battery,
-    /// Connected to USB-C PD charger (`0x04`)
+    /// Connected to USB-C PD charger (right port `0x02` or left port `0x04`)
     UsbC,
     /// Other or unmapped charger code (e.g. barrel AC adapter)
     Other(u8),
@@ -214,7 +219,7 @@ impl From<u8> for PowerSource {
     fn from(value: u8) -> Self {
         match value {
             0x00 => Self::Battery,
-            0x04 => Self::UsbC,
+            0x02 | 0x04 | 0x06 => Self::UsbC,
             other => Self::Other(other),
         }
     }
@@ -516,11 +521,13 @@ mod tests {
     #[test]
     fn test_power_source_from() {
         assert_eq!(PowerSource::from(0x00), PowerSource::Battery);
+        assert_eq!(PowerSource::from(0x02), PowerSource::UsbC);
         assert_eq!(PowerSource::from(0x04), PowerSource::UsbC);
+        assert_eq!(PowerSource::from(0x06), PowerSource::UsbC);
         assert_eq!(PowerSource::from(0x01), PowerSource::Other(0x01));
         assert_eq!(PowerSource::Battery.to_string(), "Battery");
         assert_eq!(PowerSource::UsbC.to_string(), "USB-C");
-        assert_eq!(PowerSource::Other(0x02).to_string(), "Other (0x02)");
+        assert_eq!(PowerSource::Other(0x01).to_string(), "Other (0x01)");
     }
 
     #[test]
