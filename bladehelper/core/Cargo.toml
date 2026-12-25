@@ -1,6 +1,6 @@
 [package]
 name = "bladehelper-core"
-version = "1.0.0"
+version = "1.0.1"
 edition = "2021"
 description = "Shared IPC protocol, configuration, and daemon types for bladehelper"
 license = "MIT"

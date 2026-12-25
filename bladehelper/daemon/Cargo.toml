@@ -1,6 +1,6 @@
 [package]
 name = "bladehelper-daemon"
-version = "1.0.0"
+version = "1.0.1"
 edition = "2021"
 description = "Persistent background daemon for Razer laptop power profile switching and IPC control"
 license = "MIT"
