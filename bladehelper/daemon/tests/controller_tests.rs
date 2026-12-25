@@ -1,7 +1,8 @@
 use bladehelper_core::DaemonConfig;
 use bladehelper_daemon::controller::{
-    lid_logo_action_for_resume, lid_logo_action_for_transition, needs_normal_device_mode_reset,
-    target_mode_for_resume, target_mode_for_transition,
+    effective_lid_logo_mode, lid_logo_action_for_resume, lid_logo_action_for_transition,
+    needs_normal_device_mode_reset, should_defer_lid_logo_change, target_mode_for_resume,
+    target_mode_for_transition,
 };
 use librazer::types::{LightsAlwaysOn, LogoMode, PerfMode, PowerSource};
 
@@ -185,4 +186,48 @@ fn test_needs_normal_device_mode_reset() {
         LightsAlwaysOn::Disable
     )));
     assert!(!needs_normal_device_mode_reset(None));
+}
+
+#[test]
+fn test_effective_lid_logo_mode_and_deferred_change_on_battery() {
+    let cfg = DaemonConfig {
+        disable_lid_logo_on_battery: true,
+        saved_lid_logo_mode: Some(LogoMode::Static),
+        ..DaemonConfig::default()
+    };
+
+    // On battery with disable_lid_logo_on_battery: reports saved Static instead of hardware Off
+    assert_eq!(
+        effective_lid_logo_mode(Some(LogoMode::Off), Some(PowerSource::Battery), &cfg),
+        Some(LogoMode::Static)
+    );
+    // Changing lid logo on battery must defer rather than turn hardware on
+    assert!(should_defer_lid_logo_change(
+        Some(PowerSource::Battery),
+        &cfg
+    ));
+    // Plugged in -> reports live EC state and applies changes immediately
+    assert_eq!(
+        effective_lid_logo_mode(Some(LogoMode::Breathing), Some(PowerSource::UsbC), &cfg),
+        Some(LogoMode::Breathing)
+    );
+    assert!(!should_defer_lid_logo_change(Some(PowerSource::UsbC), &cfg));
+
+    // When disable_lid_logo_on_battery is unchecked, never defer even on battery
+    let disabled_cfg = DaemonConfig {
+        disable_lid_logo_on_battery: false,
+        ..cfg
+    };
+    assert!(!should_defer_lid_logo_change(
+        Some(PowerSource::Battery),
+        &disabled_cfg
+    ));
+    assert_eq!(
+        effective_lid_logo_mode(
+            Some(LogoMode::Off),
+            Some(PowerSource::Battery),
+            &disabled_cfg
+        ),
+        Some(LogoMode::Off)
+    );
 }

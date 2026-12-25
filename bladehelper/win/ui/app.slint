@@ -1231,6 +1231,7 @@ export component MainWindow inherits Window {
                         SectionHeader {
                             icon-commands: "M 9 18 H 15 M 10 21 H 14 M 12 3 A 6 6 0 0 0 8 13.5 C 8.8 14.3 9 15.2 9 16 H 15 C 15 15.2 15.2 14.3 16 13.5 A 6 6 0 0 0 12 3";
                             title: "Lighting";
+                            right-text: (root.on-battery && root.disable-lid-logo-on-battery && root.logo-index != 0) ? "Off on battery" : "";
                         }
 
                         HorizontalLayout {

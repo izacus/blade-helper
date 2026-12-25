@@ -4,6 +4,31 @@ use librazer::device::Device;
 use librazer::types::{FanMode, FanZone, LightsAlwaysOn, LogoMode, PerfMode, PowerSource};
 use log::{debug, info, warn};
 
+/// Returns the lid logo mode to report to the UI: when suppressed on battery
+/// (`disable_lid_logo_on_battery == true`), reports the user's saved AC preference
+/// rather than the forced hardware `Off` state.
+pub fn effective_lid_logo_mode(
+    ec_mode: Option<LogoMode>,
+    power_source: Option<PowerSource>,
+    config: &DaemonConfig,
+) -> Option<LogoMode> {
+    if config.disable_lid_logo_on_battery && power_source == Some(PowerSource::Battery) {
+        config.saved_lid_logo_mode.or(ec_mode)
+    } else {
+        ec_mode
+    }
+}
+
+/// Returns `true` if a user-initiated `SetLogoMode` request should be deferred into
+/// `saved_lid_logo_mode` rather than written to the EC (because the laptop is on battery
+/// and `disable_lid_logo_on_battery` is active).
+pub fn should_defer_lid_logo_change(
+    power_source: Option<PowerSource>,
+    config: &DaemonConfig,
+) -> bool {
+    config.disable_lid_logo_on_battery && power_source == Some(PowerSource::Battery)
+}
+
 /// Returns `true` when the EC device mode (`0x0084`) is in Synapse Driver mode (`0x03`)
 /// and should be reset to Normal mode (`0x00`) so hardware `Fn` hotkeys work natively.
 pub fn needs_normal_device_mode_reset(current: Option<LightsAlwaysOn>) -> bool {
@@ -433,7 +458,7 @@ impl DeviceController {
         } else {
             None
         };
-        let logo_mode = if self.supports(dev, "lid-logo") {
+        let ec_logo_mode = if self.supports(dev, "lid-logo") {
             command::get_logo_mode(dev).ok()
         } else {
             None
@@ -455,6 +480,7 @@ impl DeviceController {
         if let Some(ps) = power_source {
             self.last_power_source = Some(ps);
         }
+        let logo_mode = effective_lid_logo_mode(ec_logo_mode, power_source, &self.config);
 
         Ok(DeviceSnapshot {
             device_name: dev.info.name.to_string(),
@@ -559,6 +585,30 @@ impl DeviceController {
             return Response::Error {
                 message: "No Razer laptop detected".to_string(),
             };
+        }
+
+        if let Request::SetLogoMode { mode } = request {
+            let dev = self.device.as_ref().unwrap();
+            let current_ps = command::get_power_source(dev)
+                .ok()
+                .or(self.last_power_source);
+            if should_defer_lid_logo_change(current_ps, &self.config) {
+                info!(
+                    "On battery with disable_lid_logo_on_battery enabled; saving lid logo preference {:?} without turning hardware on",
+                    mode
+                );
+                let _ = command::set_logo_mode(dev, LogoMode::Off);
+                self.config.saved_lid_logo_mode = Some(mode);
+                if let Err(e) = self.config.save() {
+                    warn!("Failed to persist saved lid logo preference: {}", e);
+                }
+                return match self.read_snapshot() {
+                    Ok(snapshot) => Response::Status {
+                        snapshot: Box::new(snapshot),
+                    },
+                    Err(message) => Response::Error { message },
+                };
+            }
         }
 
         let clear_saved_logo = matches!(request, Request::SetLogoMode { .. });
