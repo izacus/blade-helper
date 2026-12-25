@@ -171,7 +171,7 @@ To request or add support for an unrecognized Razer Blade model, use `bhelper pr
    bhelper probe-device
    ```
    This safely issues read-only EC queries to detect your USB PID, BIOS/DMI model number prefix, EC firmware version, fan RPM limits, HID interfaces, and supported features, and prints a ready-to-paste Rust `Descriptor` snippet.
-2. [Open an issue](https://github.com/izacus/razer-laptop-tools/issues/new) in this repository with your laptop's exact model name and the full output of `bhelper probe-device`.
+2. [Open an issue](https://github.com/izacus/blade-helper/issues/new) in this repository with your laptop's exact model name and the full output of `bhelper probe-device`.
 3. *(Optional, for contributors)* Paste the generated `Descriptor` into `SUPPORTED` in [librazer/src/descriptor.rs](librazer/src/descriptor.rs), verify its supported `perf_modes` and exit fallback modes (`exit_perf_mode_ac` / `exit_perf_mode_battery`) with `bhelper info` and `bhelper status`, and open a PR.
 
 ## Reverse Engineering

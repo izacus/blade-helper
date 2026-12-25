@@ -18,7 +18,7 @@ fn main() {
             res.set("InternalName", "bhelper");
             res.set(
                 "Comments",
-                "Open-source Razer Blade laptop CLI utility (https://github.com/izacus/razer-laptop-tools)",
+                "Open-source Razer Blade laptop CLI utility (https://github.com/izacus/blade-helper)",
             );
             res.set_manifest(&format!(
                 r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
