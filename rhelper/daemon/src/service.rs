@@ -43,7 +43,13 @@ pub mod win_service {
         let status_handle =
             service_control_handler::register(SERVICE_NAME, move |control| match control {
                 ServiceControl::Stop | ServiceControl::Shutdown => {
+                    info!("{} received stop/shutdown signal from SCM", SERVICE_NAME);
                     shutdown_handler.store(true, Ordering::SeqCst);
+                    // Unblock the IPC accept() loop so the daemon shuts down cleanly
+                    std::thread::spawn(|| {
+                        let _ =
+                            rhelper_core::ipc::send_default_request(&rhelper_core::Request::Ping);
+                    });
                     ServiceControlHandlerResult::NoError
                 }
                 ServiceControl::Interrogate => ServiceControlHandlerResult::NoError,

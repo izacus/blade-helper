@@ -336,6 +336,26 @@ impl DeviceController {
         self.reconcile_state("resume");
     }
 
+    /// Restores the connected laptop descriptor's exit performance mode for the current
+    /// power source (matching Razer Synapse exit behavior, used on both tray Exit and
+    /// graceful daemon/service shutdown).
+    pub fn restore_exit_mode(&mut self) -> Result<(), String> {
+        if !self.try_connect() {
+            return Err("No Razer laptop detected".to_string());
+        }
+        let dev = self.device.as_ref().unwrap();
+        let on_battery = command::get_power_source(dev)
+            .ok()
+            .or(self.last_power_source)
+            == Some(PowerSource::Battery);
+        let mode = dev.info.exit_perf_mode(on_battery);
+        info!(
+            "Restoring descriptor exit mode {:?} (on_battery={})",
+            mode, on_battery
+        );
+        command::set_perf_mode(dev, mode).map_err(|e| e.to_string())
+    }
+
     /// Reads a full [`DeviceSnapshot`] from the EC.
     pub fn read_snapshot(&mut self) -> Result<DeviceSnapshot, String> {
         if !self.try_connect() {

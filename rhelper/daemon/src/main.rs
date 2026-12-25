@@ -96,7 +96,34 @@ fn main() {
 
     info!("Starting rhelper-daemon in foreground mode");
     let shutdown = Arc::new(AtomicBool::new(false));
+    #[cfg(windows)]
+    install_ctrl_handler(shutdown.clone());
     run_daemon_loop(shutdown);
+}
+
+#[cfg(windows)]
+static CTRL_SHUTDOWN: std::sync::OnceLock<Arc<AtomicBool>> = std::sync::OnceLock::new();
+
+#[cfg(windows)]
+unsafe extern "system" fn console_ctrl_handler(_ctrl_type: u32) -> i32 {
+    if let Some(flag) = CTRL_SHUTDOWN.get() {
+        info!("Received console stop signal; initiating graceful shutdown");
+        flag.store(true, Ordering::SeqCst);
+        std::thread::spawn(|| {
+            let _ = ipc::send_default_request(&rhelper_core::Request::Ping);
+        });
+        1
+    } else {
+        0
+    }
+}
+
+#[cfg(windows)]
+fn install_ctrl_handler(shutdown: Arc<AtomicBool>) {
+    let _ = CTRL_SHUTDOWN.set(shutdown);
+    unsafe {
+        windows_sys::Win32::System::Console::SetConsoleCtrlHandler(Some(console_ctrl_handler), 1);
+    }
 }
 
 pub(crate) fn run_daemon_loop(shutdown: Arc<AtomicBool>) {
@@ -152,4 +179,12 @@ pub(crate) fn run_daemon_loop(shutdown: Arc<AtomicBool>) {
 
     shutdown.store(true, Ordering::SeqCst);
     power_monitor.stop();
+
+    // Gracefully restore descriptor exit mode on daemon/service shutdown (matching tray Exit)
+    if let Ok(mut ctrl) = controller.lock() {
+        if let Err(e) = ctrl.restore_exit_mode() {
+            warn!("Could not restore exit mode during shutdown: {}", e);
+        }
+    }
+    info!("rhelper-daemon stopped cleanly");
 }

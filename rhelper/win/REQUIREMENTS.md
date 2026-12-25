@@ -13,6 +13,8 @@
 2. **Exit Behavior**:
    - Closing the popup (`×`, `Escape`, or clicking outside) **hides** the window to the tray without exiting.
    - Choosing **Exit** from the tray menu asks `rhelper-daemon` (`RestoreExitMode`) to switch the laptop EC to the device `Descriptor`'s configured exit mode for the current power source (e.g., **Performance** on AC / **Battery Balanced** on battery for Blade 14 2025, matching Razer Synapse), and terminates `rhelper-win`.
+   - Stopping `rhelper-daemon` (via Windows Service `Stop`/`Shutdown` or `Ctrl+C` in foreground mode) performs the same graceful shutdown: wakes the IPC listener immediately, stops power monitoring, restores the descriptor's exit mode for the current power source, and exits cleanly.
+   - When `rhelper-daemon` runs as a `LocalSystem` Windows Service, its named pipe uses a dedicated DACL (`SYSTEM` + `Administrators` Full Access, `Interactive Users` Read/Write) so non-elevated `rhelper-win` desktop sessions can communicate with it while other background services are blocked.
 3. **Single-Instance Enforcement**:
    - Only one instance of `rhelper-win` may run per user session (enforced via a Win32 named mutex `Local\RHelperWinSingleInstance`).
    - Launching `rhelper-win.exe` while an instance is already running signals the existing instance (`Local\RHelperWinShowEvent`) to show and focus its popup, then exits immediately without creating duplicate tray icons or windows.
