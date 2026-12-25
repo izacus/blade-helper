@@ -61,3 +61,4 @@
 1. **Machine-Wide Storage**:
    - Settings are stored globally for the entire device (all users) in `%ProgramData%\rhelper\daemon.toml` (`C:\ProgramData\rhelper\daemon.toml`).
    - All reading and writing of configuration is owned exclusively by `rhelper-daemon` (including when running as a `LocalSystem` Windows Service); `rhelper-win` never reads or writes the config file directly and updates settings solely via IPC (`UpdateConfig`).
+   - `%ProgramData%\rhelper` and `daemon.toml` use a protected Windows DACL (`D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)`) with inheritance disabled so only `SYSTEM` and `Administrators` have access — blocking standard users, `LocalService`, `NetworkService`, and other virtual service accounts from reading or modifying the config.

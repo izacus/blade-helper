@@ -3,7 +3,7 @@ use directories::ProjectDirs;
 use librazer::types::{LogoMode, PerfMode};
 use serde::{Deserialize, Serialize};
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// Persistent daemon configuration for automatic power-profile switching.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -92,14 +92,42 @@ impl DaemonConfig {
             .unwrap_or_default()
     }
 
-    /// Saves config to `path`, creating parent directories as needed.
+    /// Creates the default config directory and applies restricted permissions
+    /// (`SYSTEM` + `Administrators` only on Windows, `0700` on Unix).
+    pub fn ensure_restricted_dir() -> std::io::Result<()> {
+        if let Some(path) = Self::default_path() {
+            if let Some(parent) = path.parent() {
+                fs::create_dir_all(parent)?;
+                restrict_path_permissions(parent)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Saves config to `path`, creating parent directories and restricting permissions so
+    /// other services and unprivileged users cannot read or modify it.
     pub fn save_to(&self, path: &PathBuf) -> std::io::Result<()> {
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent)?;
+            if let Err(e) = restrict_path_permissions(parent) {
+                log::warn!(
+                    "Could not restrict permissions on config dir {}: {}",
+                    parent.display(),
+                    e
+                );
+            }
         }
         let body = toml::to_string_pretty(self)
             .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
-        fs::write(path, body)
+        fs::write(path, body)?;
+        if let Err(e) = restrict_path_permissions(path) {
+            log::warn!(
+                "Could not restrict permissions on config file {}: {}",
+                path.display(),
+                e
+            );
+        }
+        Ok(())
     }
 
     /// Saves config to the default OS path.
@@ -109,6 +137,92 @@ impl DaemonConfig {
         }
         Ok(())
     }
+}
+
+/// Protected Windows SDDL: disables ACL inheritance from `%ProgramData%` and grants
+/// Full Access exclusively to `SYSTEM` (`SY`) and `Administrators` (`BA`), blocking
+/// standard users, `LocalService`, `NetworkService`, and other virtual service accounts.
+#[cfg(windows)]
+const RESTRICTED_SDDL: &str = "D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)";
+
+/// Restricts filesystem permissions on `path` so unprivileged users and other services
+/// cannot read or modify the daemon configuration.
+#[cfg(windows)]
+pub fn restrict_path_permissions(path: &Path) -> std::io::Result<()> {
+    use std::ffi::OsStr;
+    use std::os::windows::ffi::OsStrExt;
+    use std::ptr;
+    use windows_sys::Win32::Foundation::{LocalFree, ERROR_SUCCESS};
+    use windows_sys::Win32::Security::Authorization::{
+        ConvertStringSecurityDescriptorToSecurityDescriptorW, SetNamedSecurityInfoW,
+        SDDL_REVISION_1, SE_FILE_OBJECT,
+    };
+    use windows_sys::Win32::Security::{
+        GetSecurityDescriptorDacl, ACL, DACL_SECURITY_INFORMATION,
+        PROTECTED_DACL_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR,
+    };
+
+    let sddl_wide: Vec<u16> = OsStr::new(RESTRICTED_SDDL)
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+    let mut path_wide: Vec<u16> = path
+        .as_os_str()
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+
+    unsafe {
+        let mut sd: PSECURITY_DESCRIPTOR = ptr::null_mut();
+        if ConvertStringSecurityDescriptorToSecurityDescriptorW(
+            sddl_wide.as_ptr(),
+            SDDL_REVISION_1,
+            &mut sd,
+            ptr::null_mut(),
+        ) == 0
+        {
+            return Err(std::io::Error::last_os_error());
+        }
+
+        let mut dacl_present: i32 = 0;
+        let mut dacl: *mut ACL = ptr::null_mut();
+        let mut dacl_defaulted: i32 = 0;
+        let ok = GetSecurityDescriptorDacl(sd, &mut dacl_present, &mut dacl, &mut dacl_defaulted);
+        if ok == 0 || dacl_present == 0 || dacl.is_null() {
+            let err = std::io::Error::last_os_error();
+            LocalFree(sd);
+            return Err(err);
+        }
+
+        let status = SetNamedSecurityInfoW(
+            path_wide.as_mut_ptr(),
+            SE_FILE_OBJECT,
+            DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION,
+            ptr::null_mut(),
+            ptr::null_mut(),
+            dacl,
+            ptr::null_mut(),
+        );
+        LocalFree(sd);
+
+        if status != ERROR_SUCCESS {
+            return Err(std::io::Error::from_raw_os_error(status as i32));
+        }
+    }
+    Ok(())
+}
+
+/// Restricts filesystem permissions on Unix (`0700` for directories, `0600` for files).
+#[cfg(unix)]
+pub fn restrict_path_permissions(path: &Path) -> std::io::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    let mode = if path.is_dir() { 0o700 } else { 0o600 };
+    fs::set_permissions(path, fs::Permissions::from_mode(mode))
+}
+
+#[cfg(not(any(windows, unix)))]
+pub fn restrict_path_permissions(_path: &Path) -> std::io::Result<()> {
+    Ok(())
 }
 
 #[cfg(test)]
@@ -147,5 +261,61 @@ mod tests {
         let path = DaemonConfig::default_path().expect("ProgramData path should resolve");
         assert_eq!(path.file_name().unwrap(), "daemon.toml");
         assert_eq!(path.parent().unwrap().file_name().unwrap(), "rhelper");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn test_restricted_sddl_parses_to_valid_dacl() {
+        use std::ffi::OsStr;
+        use std::os::windows::ffi::OsStrExt;
+        use std::ptr;
+        use windows_sys::Win32::Foundation::LocalFree;
+        use windows_sys::Win32::Security::Authorization::{
+            ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
+        };
+        use windows_sys::Win32::Security::{
+            GetSecurityDescriptorDacl, ACL, PSECURITY_DESCRIPTOR,
+        };
+
+        let sddl_wide: Vec<u16> = OsStr::new(RESTRICTED_SDDL)
+            .encode_wide()
+            .chain(std::iter::once(0))
+            .collect();
+        unsafe {
+            let mut sd: PSECURITY_DESCRIPTOR = ptr::null_mut();
+            assert_ne!(
+                ConvertStringSecurityDescriptorToSecurityDescriptorW(
+                    sddl_wide.as_ptr(),
+                    SDDL_REVISION_1,
+                    &mut sd,
+                    ptr::null_mut(),
+                ),
+                0
+            );
+            let mut present = 0;
+            let mut dacl: *mut ACL = ptr::null_mut();
+            let mut defaulted = 0;
+            assert_ne!(
+                GetSecurityDescriptorDacl(sd, &mut present, &mut dacl, &mut defaulted),
+                0
+            );
+            assert_ne!(present, 0);
+            assert!(!dacl.is_null());
+            LocalFree(sd);
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn test_save_to_restricts_unix_permissions() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("rhelper-perm-test-{}", std::process::id()));
+        let file = dir.join("daemon.toml");
+        DaemonConfig::default().save_to(&file).unwrap();
+        let dir_mode = fs::metadata(&dir).unwrap().permissions().mode() & 0o777;
+        let file_mode = fs::metadata(&file).unwrap().permissions().mode() & 0o777;
+        assert_eq!(dir_mode, 0o700);
+        assert_eq!(file_mode, 0o600);
+        let _ = fs::remove_dir_all(&dir);
     }
 }

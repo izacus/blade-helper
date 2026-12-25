@@ -17,3 +17,10 @@ toml = "0.8"
 
 [target.'cfg(not(windows))'.dependencies]
 directories = "5.0"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.59", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Security_Authorization",
+] }

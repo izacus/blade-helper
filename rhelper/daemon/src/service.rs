@@ -94,6 +94,9 @@ pub mod win_service {
         };
         let service = manager.create_service(&service_info, ServiceAccess::CHANGE_CONFIG)?;
         service.set_description(SERVICE_DESCRIPTION)?;
+        if let Err(e) = rhelper_core::DaemonConfig::ensure_restricted_dir() {
+            log::warn!("Could not pre-create restricted config directory: {}", e);
+        }
         println!(
             "Installed Windows service '{}' (start type: Auto). Start it with: sc start {}",
             SERVICE_NAME, SERVICE_NAME

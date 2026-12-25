@@ -4783,6 +4783,7 @@ dependencies = [
  "serde_json",
  "thiserror 2.0.17",
  "toml 0.8.2",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
