@@ -22,26 +22,32 @@ mod app {
         query_internal_display, set_internal_drr, set_internal_refresh_rate, InternalDisplayState,
     };
     use slint::{CloseRequestResponse, ComponentHandle, SharedString, Timer, TimerMode, Weak};
-    use std::cell::Cell;
+    use std::cell::{Cell, RefCell};
     use std::rc::Rc;
     use std::sync::{mpsc, OnceLock};
     use std::time::{Duration, Instant};
     use tray_icon::{menu::MenuEvent, MouseButton, MouseButtonState, TrayIconEvent};
     use windows_sys::Win32::Foundation::{
-        CloseHandle, GetLastError, ERROR_ALREADY_EXISTS, HANDLE, POINT, RECT, WAIT_OBJECT_0,
+        CloseHandle, GetLastError, BOOL, ERROR_ALREADY_EXISTS, HANDLE, HWND, LPARAM, POINT, RECT,
+        WAIT_OBJECT_0,
+    };
+    use windows_sys::Win32::Graphics::Dwm::{
+        DwmSetWindowAttribute, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND,
     };
     use windows_sys::Win32::Graphics::Gdi::{
-        GetMonitorInfoW, MonitorFromPoint, MONITORINFO, MONITOR_DEFAULTTONEAREST,
+        GetMonitorInfoW, MonitorFromPoint, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST,
     };
     use windows_sys::Win32::System::Threading::{
         CreateEventW, CreateMutexW, GetCurrentProcessId, OpenEventW, SetEvent, WaitForSingleObject,
-        EVENT_MODIFY_STATE,
+        EVENT_MODIFY_STATE, INFINITE,
     };
     use windows_sys::Win32::UI::Shell::ShellExecuteW;
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        FindWindowW, GetCursorPos, GetForegroundWindow, GetWindowRect, GetWindowThreadProcessId,
-        SetForegroundWindow, SetWindowPos, SystemParametersInfoW, SPI_GETWORKAREA, SWP_NOACTIVATE,
-        SWP_NOSIZE, SWP_NOZORDER, SW_SHOWNORMAL,
+        AllowSetForegroundWindow, EnumWindows, GetCursorPos, GetForegroundWindow, GetWindowLongW,
+        GetWindowRect, GetWindowTextW, GetWindowThreadProcessId, SetForegroundWindow,
+        SetWindowLongW, SetWindowPos, SystemParametersInfoW, ASFW_ANY, GWL_EXSTYLE,
+        SPI_GETWORKAREA, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER,
+        SW_SHOWNORMAL, WS_EX_APPWINDOW, WS_EX_TOOLWINDOW,
     };
 
     const SINGLE_INSTANCE_MUTEX: &str = "Local\\RHelperWinSingleInstance\0";
@@ -65,6 +71,7 @@ mod app {
                     return None;
                 }
                 if GetLastError() == ERROR_ALREADY_EXISTS {
+                    AllowSetForegroundWindow(ASFW_ANY);
                     let evt = OpenEventW(EVENT_MODIFY_STATE, 0, event_name.as_ptr());
                     if !evt.is_null() {
                         SetEvent(evt);
@@ -78,12 +85,26 @@ mod app {
             }
         }
 
-        /// Returns true if a second launch signalled us to show the window.
-        fn poll_show_signal(&self) -> bool {
-            if self.show_event.is_null() {
-                return false;
+        /// Spawns a zero-CPU-wakeup blocking thread waiting on `show_event`.
+        fn spawn_show_listener<F>(&self, on_show: F)
+        where
+            F: Fn() + Send + 'static,
+        {
+            let evt_raw = self.show_event as isize;
+            if evt_raw == 0 {
+                return;
             }
-            unsafe { WaitForSingleObject(self.show_event, 0) == WAIT_OBJECT_0 }
+            std::thread::spawn(move || {
+                let evt = evt_raw as HANDLE;
+                loop {
+                    let res = unsafe { WaitForSingleObject(evt, INFINITE) };
+                    if res == WAIT_OBJECT_0 {
+                        on_show();
+                    } else {
+                        break;
+                    }
+                }
+            });
         }
     }
 
@@ -158,22 +179,118 @@ mod app {
         }
     }
 
-    /// Positions the popup near the bottom-right corner of the monitor where the tray icon
-    /// was clicked, clamped strictly inside that monitor's work area.
-    fn position_and_focus_window() {
-        let title: Vec<u16> = "RHelper\0".encode_utf16().collect();
-        unsafe {
-            let hwnd = FindWindowW(std::ptr::null(), title.as_ptr());
-            if hwnd.is_null() {
-                return;
+    /// Finds this process's own `"RHelper"` top-level window (never hijacking another process).
+    fn find_own_rhelper_hwnd() -> HWND {
+        struct Search {
+            pid: u32,
+            found: HWND,
+        }
+        unsafe extern "system" fn enum_proc(hwnd: HWND, lparam: LPARAM) -> BOOL {
+            let state = &mut *(lparam as *mut Search);
+            let mut win_pid: u32 = 0;
+            GetWindowThreadProcessId(hwnd, &mut win_pid);
+            if win_pid == state.pid {
+                let mut buf = [0u16; 32];
+                let len = GetWindowTextW(hwnd, buf.as_mut_ptr(), buf.len() as i32);
+                if len > 0 && String::from_utf16_lossy(&buf[..len as usize]) == "RHelper" {
+                    state.found = hwnd;
+                    return 0;
+                }
             }
+            1
+        }
+        let mut search = Search {
+            pid: unsafe { GetCurrentProcessId() },
+            found: std::ptr::null_mut(),
+        };
+        unsafe {
+            EnumWindows(Some(enum_proc), &mut search as *mut Search as LPARAM);
+        }
+        search.found
+    }
+
+    /// Applies Windows 11 rounded corners and `WS_EX_TOOLWINDOW` (hides flyout from Taskbar/Alt+Tab).
+    fn apply_win11_flyout_style(hwnd: HWND) {
+        if hwnd.is_null() {
+            return;
+        }
+        unsafe {
+            let ex = GetWindowLongW(hwnd, GWL_EXSTYLE);
+            let desired = (ex | WS_EX_TOOLWINDOW as i32) & !(WS_EX_APPWINDOW as i32);
+            if desired != ex {
+                SetWindowLongW(hwnd, GWL_EXSTYLE, desired);
+                SetWindowPos(
+                    hwnd,
+                    std::ptr::null_mut(),
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
+                );
+            }
+            let pref = DWMWCP_ROUND;
+            let _ = DwmSetWindowAttribute(
+                hwnd,
+                DWMWA_WINDOW_CORNER_PREFERENCE as u32,
+                (&pref as *const i32).cast(),
+                std::mem::size_of::<i32>() as u32,
+            );
+        }
+    }
+
+    /// Returns the work area (`rcWork`) for the monitor containing `hwnd`.
+    fn window_monitor_work_area(hwnd: HWND) -> Option<RECT> {
+        unsafe {
+            let hmon = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+            if hmon.is_null() {
+                return None;
+            }
+            let mut info = MONITORINFO {
+                cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+                rcMonitor: RECT {
+                    left: 0,
+                    top: 0,
+                    right: 0,
+                    bottom: 0,
+                },
+                rcWork: RECT {
+                    left: 0,
+                    top: 0,
+                    right: 0,
+                    bottom: 0,
+                },
+                dwFlags: 0,
+            };
+            if GetMonitorInfoW(hmon, &mut info) != 0 {
+                Some(info.rcWork)
+            } else {
+                None
+            }
+        }
+    }
+
+    /// Positions the popup near the bottom-right corner of the target monitor (cursor monitor
+    /// on open, or current window monitor on dynamic height resize), clamped strictly inside `rcWork`.
+    fn position_and_focus_window(use_cursor_monitor: bool, focus: bool) {
+        let hwnd = find_own_rhelper_hwnd();
+        if hwnd.is_null() {
+            return;
+        }
+        apply_win11_flyout_style(hwnd);
+        unsafe {
             let mut win_rect = RECT {
                 left: 0,
                 top: 0,
                 right: 0,
                 bottom: 0,
             };
-            if let Some(work_area) = cursor_monitor_work_area() {
+            let work_area = if use_cursor_monitor {
+                cursor_monitor_work_area()
+            } else {
+                window_monitor_work_area(hwnd).or_else(cursor_monitor_work_area)
+            };
+            if let Some(work_area) = work_area {
                 if GetWindowRect(hwnd, &mut win_rect) != 0 {
                     let win_w = (win_rect.right - win_rect.left).max(100);
                     let win_h = (win_rect.bottom - win_rect.top).max(100);
@@ -195,7 +312,9 @@ mod app {
                     );
                 }
             }
-            SetForegroundWindow(hwnd);
+            if focus {
+                SetForegroundWindow(hwnd);
+            }
         }
     }
 
@@ -329,6 +448,11 @@ mod app {
         ui.set_fan_rpm_max(snap.fan_rpm_range.1 as i32);
         if let Some(rpm) = snap.fan_rpm_target {
             ui.set_fan_rpm_target(rpm as i32);
+        } else {
+            let clamped = ui
+                .get_fan_rpm_target()
+                .clamp(snap.fan_rpm_range.0 as i32, snap.fan_rpm_range.1 as i32);
+            ui.set_fan_rpm_target(clamped);
         }
         ui.set_max_fan_speed(snap.max_fan_speed == Some(MaxFanSpeedMode::Enable));
 
@@ -394,30 +518,51 @@ mod app {
                 while let Ok(cmd) = rx.recv() {
                     match cmd {
                         WorkerCmd::Ipc { ui, request } => {
+                            let is_status_poll = matches!(request, Request::GetStatus);
                             let res = ipc::send_default_request(&request);
-                            let bat = read_battery_telemetry();
+                            let bat = if matches!(res, Ok(Response::Status { .. })) {
+                                Some(read_battery_telemetry())
+                            } else {
+                                None
+                            };
                             let _ = slint::invoke_from_event_loop(move || {
                                 let Some(w) = ui.upgrade() else { return };
                                 match res {
                                     Ok(Response::Status { snapshot }) => {
+                                        let bat = bat.unwrap_or_default();
                                         apply_snapshot(&w, &snapshot, &bat);
+                                        if w.window().is_visible() {
+                                            Timer::single_shot(Duration::from_millis(20), || {
+                                                position_and_focus_window(false, false);
+                                            });
+                                        }
                                     }
                                     Ok(Response::Pong) => {}
                                     Ok(Response::Error { message }) => {
                                         warn!("Daemon returned error: {}", message);
+                                        if !w.get_connected() {
+                                            w.set_device_name(SharedString::from(
+                                                "RHelper — Device Unavailable",
+                                            ));
+                                        }
                                         w.set_status_message(SharedString::from(format!(
                                             "Error: {}",
                                             message
                                         )));
+                                        // Re-sync optimistic UI controls back to EC truth on mutation error
+                                        if !is_status_poll {
+                                            send_and_update(&w, Request::GetStatus);
+                                        }
                                     }
                                     Err(e) => {
                                         debug!("IPC request failed: {}", e);
                                         w.set_connected(false);
                                         w.set_device_name(SharedString::from(
-                                            "rhelper-daemon offline",
+                                            "RHelper — Service Offline",
                                         ));
+                                        w.set_device_subtitle(SharedString::from(""));
                                         w.set_status_message(SharedString::from(format!(
-                                            "Cannot reach rhelper-daemon ({}). Start rhelper-daemon first.",
+                                            "Cannot reach rhelper-daemon ({}). Start the RHelperDaemon service and click Retry.",
                                             e
                                         )));
                                     }
@@ -429,6 +574,11 @@ mod app {
                             let _ = slint::invoke_from_event_loop(move || {
                                 if let Some(w) = ui.upgrade() {
                                     apply_display_state_value(&w, &disp);
+                                    if w.window().is_visible() {
+                                        Timer::single_shot(Duration::from_millis(20), || {
+                                            position_and_focus_window(false, false);
+                                        });
+                                    }
                                 }
                             });
                         }
@@ -772,115 +922,177 @@ mod app {
         send_and_update(&ui, Request::GetStatus);
         apply_display_state(&ui);
 
+        // Timers run ONLY while popup is visible (zero CPU wakeups when hidden in tray!)
+        let focus_timer = Rc::new(Timer::default());
+        let poll_timer = Rc::new(Timer::default());
+        let hidden_at: Rc<Cell<Option<Instant>>> = Rc::new(Cell::new(None));
+
+        let hide_popup = {
+            let ui_weak = ui.as_weak();
+            let shown = shown_at.clone();
+            let focused = ever_focused.clone();
+            let hidden = hidden_at.clone();
+            let ft = focus_timer.clone();
+            let pt = poll_timer.clone();
+            Rc::new(move |record_auto_hide: bool| {
+                if let Some(w) = ui_weak.upgrade() {
+                    if w.window().is_visible() {
+                        let _ = w.hide();
+                    }
+                }
+                shown.set(None);
+                focused.set(false);
+                if record_auto_hide {
+                    hidden.set(Some(Instant::now()));
+                }
+                ft.stop();
+                pt.stop();
+            })
+        };
+
+        let show_popup = {
+            let ui_weak = ui.as_weak();
+            let shown = shown_at.clone();
+            let focused = ever_focused.clone();
+            let ft = focus_timer.clone();
+            let pt = poll_timer.clone();
+            let hide_for_focus = hide_popup.clone();
+            Rc::new(move || {
+                let Some(w) = ui_weak.upgrade() else { return };
+                send_and_update(&w, Request::GetStatus);
+                apply_display_state(&w);
+                if let Err(e) = w.show() {
+                    error!("Failed to show window: {}", e);
+                    return;
+                }
+                position_and_focus_window(true, true);
+                Timer::single_shot(Duration::from_millis(30), || {
+                    position_and_focus_window(false, true);
+                });
+                shown.set(Some(Instant::now()));
+                focused.set(false);
+
+                // Start focus-loss watcher only while popup is visible
+                let shown_f = shown.clone();
+                let focused_f = focused.clone();
+                let hide_f = hide_for_focus.clone();
+                ft.start(TimerMode::Repeated, Duration::from_millis(120), move || {
+                    if let Some(t) = shown_f.get() {
+                        if is_own_window_foreground() {
+                            focused_f.set(true);
+                        } else if focused_f.get() && t.elapsed() > Duration::from_millis(200) {
+                            hide_f(true);
+                        }
+                    }
+                });
+
+                // Start telemetry refresh (2.5s) only while popup is visible
+                let ui_p = ui_weak.clone();
+                pt.start(
+                    TimerMode::Repeated,
+                    Duration::from_millis(2500),
+                    move || {
+                        if let Some(w) = ui_p.upgrade() {
+                            if w.window().is_visible() {
+                                send_and_update(&w, Request::GetStatus);
+                            }
+                        }
+                    },
+                );
+            })
+        };
+
         // Show popup on launch unless started with --minimized / --tray (for login autostart)
         let start_minimized = std::env::args().any(|a| a == "--minimized" || a == "--tray");
         if !start_minimized {
-            let _ = ui.show();
-            position_and_focus_window();
-            Timer::single_shot(Duration::from_millis(30), position_and_focus_window);
-            shown_at.set(Some(Instant::now()));
+            show_popup();
         }
 
-        // Poll single-instance signal, tray icon, menu events, and outside-click focus loss (50ms)
-        let tray_timer = Timer::default();
-        let ui_tray = ui.as_weak();
-        let shown_tray = shown_at.clone();
-        let focused_tray = ever_focused.clone();
-        tray_timer.start(TimerMode::Repeated, Duration::from_millis(50), move || {
-            // Wake & show if a second launch of rhelper-win.exe signalled us
-            if instance_guard.poll_show_signal() {
-                if let Some(w) = ui_tray.upgrade() {
-                    send_and_update(&w, Request::GetStatus);
-                    apply_display_state(&w);
-                    let _ = w.show();
-                    position_and_focus_window();
-                    Timer::single_shot(Duration::from_millis(30), position_and_focus_window);
-                    shown_tray.set(Some(Instant::now()));
-                    focused_tray.set(false);
-                }
-            }
+        // Register UI-thread callbacks in thread_local so event-driven OS callbacks
+        // (zero idle polling!) can invoke show/toggle cleanly on the Slint event loop.
+        thread_local! {
+            static SHOW_CB: RefCell<Option<Rc<dyn Fn()>>> = RefCell::new(None);
+            static TOGGLE_CB: RefCell<Option<Rc<dyn Fn()>>> = RefCell::new(None);
+        }
 
-            // Auto-hide popup when user clicks outside it (only after it actually gained focus)
-            if let Some(t) = shown_tray.get() {
-                let is_fg = is_own_window_foreground();
-                if is_fg {
-                    focused_tray.set(true);
-                } else if focused_tray.get() && t.elapsed() > Duration::from_millis(200) {
-                    if let Some(w) = ui_tray.upgrade() {
-                        if w.window().is_visible() {
-                            let _ = w.hide();
-                        }
-                    }
-                    shown_tray.set(None);
-                    focused_tray.set(false);
-                }
-            }
+        {
+            let show_rc: Rc<dyn Fn()> = show_popup.clone();
+            SHOW_CB.with(|slot| *slot.borrow_mut() = Some(show_rc));
 
-            while let Ok(event) = TrayIconEvent::receiver().try_recv() {
-                if let TrayIconEvent::Click {
-                    button: MouseButton::Left,
-                    button_state: MouseButtonState::Up,
-                    ..
-                } = event
-                {
-                    if let Some(w) = ui_tray.upgrade() {
-                        if w.window().is_visible() {
-                            let _ = w.hide();
-                            shown_tray.set(None);
-                            focused_tray.set(false);
-                        } else {
-                            send_and_update(&w, Request::GetStatus);
-                            apply_display_state(&w);
-                            if let Err(e) = w.show() {
-                                error!("Failed to show window: {}", e);
-                            } else {
-                                position_and_focus_window();
-                                Timer::single_shot(
-                                    Duration::from_millis(30),
-                                    position_and_focus_window,
-                                );
-                                shown_tray.set(Some(Instant::now()));
-                                focused_tray.set(false);
-                            }
-                        }
+            let ui_toggle = ui.as_weak();
+            let hidden_toggle = hidden_at.clone();
+            let hide_toggle = hide_popup.clone();
+            let show_toggle = show_popup.clone();
+            let toggle_rc: Rc<dyn Fn()> = Rc::new(move || {
+                // Prevent bounce-back when focus-loss auto-hid the popup on tray mouse-down
+                if let Some(h) = hidden_toggle.get() {
+                    if h.elapsed() < Duration::from_millis(300) {
+                        hidden_toggle.set(None);
+                        return;
                     }
                 }
-            }
-
-            while let Ok(event) = MenuEvent::receiver().try_recv() {
-                let Some(w) = ui_tray.upgrade() else {
-                    continue;
-                };
-                if event.id == tray_ids.show {
-                    send_and_update(&w, Request::GetStatus);
-                    apply_display_state(&w);
-                    let _ = w.show();
-                    position_and_focus_window();
-                    Timer::single_shot(Duration::from_millis(30), position_and_focus_window);
-                    shown_tray.set(Some(Instant::now()));
-                    focused_tray.set(false);
-                } else if event.id == tray_ids.quit {
-                    // Restore the device descriptor's exit mode for the current power source
-                    let _ = ipc::send_default_request(&Request::RestoreExitMode);
-                    let _ = slint::quit_event_loop();
+                if let Some(w) = ui_toggle.upgrade() {
+                    if w.window().is_visible() {
+                        hide_toggle(false);
+                    } else {
+                        show_toggle();
+                    }
                 }
-            }
+            });
+            TOGGLE_CB.with(|slot| *slot.borrow_mut() = Some(toggle_rc));
+        }
+
+        // Event-driven single-instance wake (blocking WaitForSingleObject, zero idle wakeups)
+        instance_guard.spawn_show_listener(|| {
+            let _ = slint::invoke_from_event_loop(|| {
+                SHOW_CB.with(|slot| {
+                    if let Some(cb) = slot.borrow().as_ref() {
+                        cb();
+                    }
+                });
+            });
         });
 
-        // Periodic telemetry refresh while running (2.5s)
-        let poll_timer = Timer::default();
-        let ui_poll = ui.as_weak();
-        poll_timer.start(
-            TimerMode::Repeated,
-            Duration::from_millis(2500),
-            move || {
-                if let Some(w) = ui_poll.upgrade() {
-                    if w.window().is_visible() {
-                        send_and_update(&w, Request::GetStatus);
-                    }
-                }
-            },
-        );
+        // Event-driven tray icon left-click handler (zero idle polling!)
+        TrayIconEvent::set_event_handler(Some(|event| {
+            if let TrayIconEvent::Click {
+                button: MouseButton::Left,
+                button_state: MouseButtonState::Up,
+                ..
+            } = event
+            {
+                let _ = slint::invoke_from_event_loop(|| {
+                    TOGGLE_CB.with(|slot| {
+                        if let Some(cb) = slot.borrow().as_ref() {
+                            cb();
+                        }
+                    });
+                });
+            }
+        }));
+
+        // Event-driven tray context menu handler (zero idle polling!)
+        let show_id = tray_ids.show;
+        let quit_id = tray_ids.quit;
+        MenuEvent::set_event_handler(Some(move |event: MenuEvent| {
+            if event.id == show_id {
+                let _ = slint::invoke_from_event_loop(|| {
+                    SHOW_CB.with(|slot| {
+                        if let Some(cb) = slot.borrow().as_ref() {
+                            cb();
+                        }
+                    });
+                });
+            } else if event.id == quit_id {
+                // Non-blocking exit: restore descriptor exit mode on a background thread then quit
+                std::thread::spawn(|| {
+                    let _ = ipc::send_default_request(&Request::RestoreExitMode);
+                    let _ = slint::invoke_from_event_loop(|| {
+                        let _ = slint::quit_event_loop();
+                    });
+                });
+            }
+        }));
 
         // Keep event loop alive even when window is hidden to tray
         slint::run_event_loop_until_quit()?;

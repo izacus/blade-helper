@@ -234,6 +234,10 @@ impl DeviceController {
                     "Failed to auto-switch perf mode to {:?}: {}",
                     target_mode, e
                 );
+                if current == PowerSource::UsbC && target_mode != PerfMode::Balanced {
+                    info!("Falling back to Balanced mode on USB-C power");
+                    let _ = command::set_perf_mode(dev, PerfMode::Balanced);
+                }
             }
         }
 
@@ -298,6 +302,10 @@ impl DeviceController {
                     "Failed to reconcile perf mode {:?} on {}: {}",
                     target_mode, reason, e
                 );
+                if current == PowerSource::UsbC && target_mode != PerfMode::Balanced {
+                    info!("Falling back to Balanced mode on USB-C power");
+                    let _ = command::set_perf_mode(dev, PerfMode::Balanced);
+                }
             }
         }
 
@@ -384,13 +392,7 @@ impl DeviceController {
             None
         };
 
-        let mut rpms = Vec::new();
-        for zone in FanZone::ALL {
-            if let Ok(r) = command::get_fan_rpm_actual(dev, zone) {
-                rpms.push(r);
-            }
-        }
-        let fan_rpm_actual = if rpms.is_empty() { None } else { Some(rpms) };
+        let fan_rpm_actual = None;
 
         let max_fan_speed = command::get_max_fan_speed_mode(dev).ok();
         let keyboard_brightness = if self.supports(dev, "kbd-backlight") {
@@ -417,6 +419,11 @@ impl DeviceController {
             (None, None)
         };
         let power_source = command::get_power_source(dev).ok();
+        if perf_mode.is_none() && power_source.is_none() {
+            warn!("Core EC reads failed; dropping stale USB HID handle");
+            self.device = None;
+            return Err("Lost connection to Razer laptop EC".to_string());
+        }
         if let Some(ps) = power_source {
             self.last_power_source = Some(ps);
         }

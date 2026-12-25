@@ -55,7 +55,7 @@ mod win {
     use super::{is_internal_output_technology, select_min_max_hz, InternalDisplayState};
     use std::mem::{size_of, zeroed};
     use std::ptr;
-    use std::sync::OnceLock;
+    use std::sync::Mutex;
     use windows_sys::Win32::Devices::Display::{
         DisplayConfigGetDeviceInfo, GetDisplayConfigBufferSizes, QueryDisplayConfig,
         SetDisplayConfig, DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME, DISPLAYCONFIG_MODE_INFO,
@@ -72,16 +72,20 @@ mod win {
     // Official wingdi.h constant for Windows 11 Dynamic Refresh Rate (DRR)
     const DISPLAYCONFIG_PATH_BOOST_REFRESH_RATE: u32 = 0x0000_0010;
 
-    /// Cached static capabilities of the internal panel so we never re-enumerate display
-    /// modes or run `SetDisplayConfig(SDC_VALIDATE)` repeatedly on the UI thread.
+    /// Cached static capabilities of the internal panel keyed by `(device_name, w, h, bpp)`
+    /// so clamshell mode, dock/undock, and resolution changes automatically re-probe cleanly
+    /// without repeating `SDC_VALIDATE` when nothing changed.
     struct CachedDisplayCaps {
         device_name: Vec<u16>,
+        width: u32,
+        height: u32,
+        bpp: u32,
         min_hz: u32,
         max_hz: u32,
         drr_supported: bool,
     }
 
-    static DISPLAY_CAPS: OnceLock<Option<CachedDisplayCaps>> = OnceLock::new();
+    static DISPLAY_CAPS: Mutex<Option<CachedDisplayCaps>> = Mutex::new(None);
 
     fn query_active_config(
     ) -> Result<(Vec<DISPLAYCONFIG_PATH_INFO>, Vec<DISPLAYCONFIG_MODE_INFO>), String> {
@@ -169,11 +173,19 @@ mod win {
         status == ERROR_SUCCESS as i32
     }
 
-    fn init_display_caps() -> Option<CachedDisplayCaps> {
-        let (paths, modes) = query_active_config().ok()?;
-        let idx = find_internal_path_index(&paths)?;
+    pub fn query_internal_display() -> InternalDisplayState {
+        let Ok((paths, modes)) = query_active_config() else {
+            return InternalDisplayState::default();
+        };
+        let Some(idx) = find_internal_path_index(&paths) else {
+            // Lid closed / clamshell mode — hide display section cleanly
+            return InternalDisplayState::default();
+        };
         let path = &paths[idx];
-        let device_name = source_gdi_device_name(path)?;
+        let drr_enabled = (path.flags & DISPLAYCONFIG_PATH_BOOST_REFRESH_RATE) != 0;
+        let Some(device_name) = source_gdi_device_name(path) else {
+            return InternalDisplayState::default();
+        };
 
         let mut current: DEVMODEW = unsafe { zeroed() };
         current.dmSize = size_of::<DEVMODEW>() as u16;
@@ -181,82 +193,91 @@ mod win {
             EnumDisplaySettingsW(device_name.as_ptr(), ENUM_CURRENT_SETTINGS, &mut current)
         } == 0
         {
-            return None;
-        }
-
-        let mut rates = Vec::new();
-        let mut mode_idx: u32 = 0;
-        loop {
-            let mut mode: DEVMODEW = unsafe { zeroed() };
-            mode.dmSize = size_of::<DEVMODEW>() as u16;
-            if unsafe { EnumDisplaySettingsW(device_name.as_ptr(), mode_idx, &mut mode) } == 0 {
-                break;
-            }
-            if mode.dmPelsWidth == current.dmPelsWidth
-                && mode.dmPelsHeight == current.dmPelsHeight
-                && mode.dmBitsPerPel == current.dmBitsPerPel
-            {
-                rates.push(mode.dmDisplayFrequency);
-            }
-            mode_idx += 1;
-        }
-
-        let (min_hz, max_hz) = select_min_max_hz(&rates)?;
-        let drr_supported = probe_drr_supported(&paths, &modes, idx);
-
-        Some(CachedDisplayCaps {
-            device_name,
-            min_hz,
-            max_hz,
-            drr_supported,
-        })
-    }
-
-    pub fn query_internal_display() -> InternalDisplayState {
-        let Some(caps) = DISPLAY_CAPS.get_or_init(init_display_caps).as_ref() else {
             return InternalDisplayState::default();
-        };
+        }
 
-        let mut current: DEVMODEW = unsafe { zeroed() };
-        current.dmSize = size_of::<DEVMODEW>() as u16;
-        let current_hz = if unsafe {
-            EnumDisplaySettingsW(
-                caps.device_name.as_ptr(),
-                ENUM_CURRENT_SETTINGS,
-                &mut current,
-            )
-        } != 0
-        {
-            current.dmDisplayFrequency
-        } else {
-            caps.max_hz
-        };
+        // Reuse cached (min_hz, max_hz, drr_supported) when device & resolution are unchanged
+        let mut cache = DISPLAY_CAPS.lock().unwrap_or_else(|e| e.into_inner());
+        let cache_hit = cache.as_ref().is_some_and(|c| {
+            c.device_name == device_name
+                && c.width == current.dmPelsWidth
+                && c.height == current.dmPelsHeight
+                && c.bpp == current.dmBitsPerPel
+        });
 
-        let drr_enabled = query_active_config()
-            .ok()
-            .and_then(|(paths, _)| {
-                let idx = find_internal_path_index(&paths)?;
-                Some((paths[idx].flags & DISPLAYCONFIG_PATH_BOOST_REFRESH_RATE) != 0)
-            })
-            .unwrap_or(false);
+        if !cache_hit {
+            let mut rates = Vec::new();
+            let mut mode_idx: u32 = 0;
+            loop {
+                let mut mode: DEVMODEW = unsafe { zeroed() };
+                mode.dmSize = size_of::<DEVMODEW>() as u16;
+                if unsafe { EnumDisplaySettingsW(device_name.as_ptr(), mode_idx, &mut mode) } == 0 {
+                    break;
+                }
+                if mode.dmPelsWidth == current.dmPelsWidth
+                    && mode.dmPelsHeight == current.dmPelsHeight
+                    && mode.dmBitsPerPel == current.dmBitsPerPel
+                {
+                    rates.push(mode.dmDisplayFrequency);
+                }
+                mode_idx += 1;
+            }
+            let Some((min_hz, max_hz)) = select_min_max_hz(&rates) else {
+                *cache = None;
+                return InternalDisplayState::default();
+            };
+            let drr_supported = probe_drr_supported(&paths, &modes, idx);
+            *cache = Some(CachedDisplayCaps {
+                device_name,
+                width: current.dmPelsWidth,
+                height: current.dmPelsHeight,
+                bpp: current.dmBitsPerPel,
+                min_hz,
+                max_hz,
+                drr_supported,
+            });
+        }
 
+        let caps = cache.as_ref().unwrap();
         InternalDisplayState {
             available: true,
             min_hz: caps.min_hz,
             max_hz: caps.max_hz,
-            current_hz,
+            current_hz: current.dmDisplayFrequency,
             drr_supported: caps.drr_supported,
             drr_enabled,
         }
     }
 
     pub fn set_internal_refresh_rate(target_hz: u32) -> Result<(), String> {
-        // First disable DRR if active so a fixed refresh rate sticks cleanly
-        let _ = set_internal_drr(false);
-
-        let (paths, _modes) = query_active_config()?;
+        let (mut paths, modes) = query_active_config()?;
         let idx = find_internal_path_index(&paths)
             .ok_or_else(|| "Internal laptop display not found".to_string())?;
+
+        // If DRR is currently enabled, clear it and jump directly to target_hz (no double flicker)
+        if (paths[idx].flags & DISPLAYCONFIG_PATH_BOOST_REFRESH_RATE) != 0 {
+            paths[idx].flags &= !DISPLAYCONFIG_PATH_BOOST_REFRESH_RATE;
+            paths[idx].targetInfo.refreshRate.Numerator = target_hz;
+            paths[idx].targetInfo.refreshRate.Denominator = 1;
+            let flags = SDC_APPLY
+                | SDC_USE_SUPPLIED_DISPLAY_CONFIG
+                | SDC_ALLOW_CHANGES
+                | SDC_SAVE_TO_DATABASE
+                | SDC_VIRTUAL_REFRESH_RATE_AWARE;
+            let status = unsafe {
+                SetDisplayConfig(
+                    paths.len() as u32,
+                    paths.as_mut_ptr(),
+                    modes.len() as u32,
+                    modes.as_ptr(),
+                    flags,
+                )
+            };
+            if status == ERROR_SUCCESS as i32 {
+                return Ok(());
+            }
+        }
+
         let device_name = source_gdi_device_name(&paths[idx])
             .ok_or_else(|| "Could not resolve internal display GDI name".to_string())?;
 
@@ -289,10 +310,10 @@ mod win {
     }
 
     pub fn set_internal_drr(enable: bool) -> Result<(), String> {
-        let caps = DISPLAY_CAPS
-            .get_or_init(init_display_caps)
-            .as_ref()
-            .ok_or_else(|| "Internal laptop display not found".to_string())?;
+        let disp = query_internal_display();
+        if !disp.available {
+            return Err("Internal laptop display not found".to_string());
+        }
         let (mut paths, modes) = query_active_config()?;
         let idx = find_internal_path_index(&paths)
             .ok_or_else(|| "Internal laptop display not found".to_string())?;
@@ -300,11 +321,11 @@ mod win {
         if enable {
             // Windows 11 DRR uses the base rate (e.g. 60Hz) + BOOST_REFRESH_RATE (boosts to 120Hz)
             paths[idx].flags |= DISPLAYCONFIG_PATH_BOOST_REFRESH_RATE;
-            paths[idx].targetInfo.refreshRate.Numerator = caps.min_hz;
+            paths[idx].targetInfo.refreshRate.Numerator = disp.min_hz;
             paths[idx].targetInfo.refreshRate.Denominator = 1;
         } else {
             paths[idx].flags &= !DISPLAYCONFIG_PATH_BOOST_REFRESH_RATE;
-            paths[idx].targetInfo.refreshRate.Numerator = caps.max_hz;
+            paths[idx].targetInfo.refreshRate.Numerator = disp.max_hz;
             paths[idx].targetInfo.refreshRate.Denominator = 1;
         }
 
