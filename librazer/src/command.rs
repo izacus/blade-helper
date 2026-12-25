@@ -2,17 +2,21 @@ use crate::device::Device;
 use crate::error::{RazerError, Result};
 use crate::packet::Packet;
 use crate::types::{
-    BatteryCare, BatteryChargeLimit, Cluster, CpuBoost, FanMode, FanZone, FnKeyMode, GpuBoost,
-    LightsAlwaysOn, LogoMode, MaxFanSpeedMode, OneTimeCharge, PerfMode, PowerSource, Rgb,
-    ThermalZone,
+    BatteryCare, BatteryChargeLimit, Cluster, CpuBoost, FanMode, FanRpmLimits, FanZone,
+    FirmwareVersion, FnKeyMode, GpuBoost, LightsAlwaysOn, LogoMode, MaxFanSpeedMode, OneTimeCharge,
+    PerfMode, PowerSource, Rgb, ThermalZone,
 };
 use log::{debug, trace};
 
 // USB HID command codes - see data/README.md for protocol details
 mod cmd {
+    // Device info commands
+    pub const GET_FIRMWARE_VERSION: u16 = 0x0087;
+
     // Performance mode commands
     pub const SET_PERF_MODE: u16 = 0x0d02;
     pub const GET_PERF_MODE: u16 = 0x0d82;
+    pub const GET_FAN_RPM_LIMITS: u16 = 0x0d83;
     pub const SET_BOOST: u16 = 0x0d07;
     pub const GET_BOOST: u16 = 0x0d87;
 
@@ -222,6 +226,18 @@ pub fn get_fan_rpm(device: &Device, fan_zone: FanZone) -> Result<u16> {
         return Err(RazerError::ResponseMismatch);
     }
     Ok(response.get_args()[2] as u16 * 100)
+}
+
+/// Gets the EC / device firmware version (`0x0087`).
+pub fn get_firmware_version(device: &Device) -> Result<FirmwareVersion> {
+    let response = device.send(Packet::new(cmd::GET_FIRMWARE_VERSION, &[0x00; 4]))?;
+    FirmwareVersion::try_from(response.get_args())
+}
+
+/// Gets the hardware fan RPM min/max bounds directly from the EC (`0x0d83`).
+pub fn get_fan_rpm_limits(device: &Device) -> Result<FanRpmLimits> {
+    let response = device.send(Packet::new(cmd::GET_FAN_RPM_LIMITS, &[0x00; 12]))?;
+    FanRpmLimits::try_from(response.get_args())
 }
 
 /// Gets the current actual fan speed in RPM for the specified zone (`0x0d88`).

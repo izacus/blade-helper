@@ -230,6 +230,85 @@ impl std::fmt::Display for PowerSource {
     }
 }
 
+/// Firmware / EC version reported by `0x0087`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FirmwareVersion {
+    pub major: u8,
+    pub minor: u8,
+    pub patch: u8,
+    pub build: u8,
+}
+
+impl TryFrom<&[u8]> for FirmwareVersion {
+    type Error = RazerError;
+
+    fn try_from(bytes: &[u8]) -> Result<Self, Self::Error> {
+        if bytes.len() < 4 {
+            return Err(RazerError::InvalidDataSize {
+                expected: 4,
+                actual: bytes.len(),
+            });
+        }
+        Ok(Self {
+            major: bytes[0],
+            minor: bytes[1],
+            patch: bytes[2],
+            build: bytes[3],
+        })
+    }
+}
+
+impl std::fmt::Display for FirmwareVersion {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "{}.{}.{}.{}",
+            self.major, self.minor, self.patch, self.build
+        )
+    }
+}
+
+/// Hardware fan RPM bounds reported by the EC via `0x0d83`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FanRpmLimits {
+    pub min_rpm: u16,
+    pub max_rpm: u16,
+}
+
+impl TryFrom<&[u8]> for FanRpmLimits {
+    type Error = RazerError;
+
+    fn try_from(bytes: &[u8]) -> Result<Self, Self::Error> {
+        if bytes.len() < 12 {
+            return Err(RazerError::InvalidDataSize {
+                expected: 12,
+                actual: bytes.len(),
+            });
+        }
+        // Bytes 6..12 hold fan RPM thresholds in units of 100 RPM
+        // (e.g., [0x17, 0x17, 0x2a, 0x39, 0x39, 0x39] -> 2300..=5700 RPM).
+        let non_zero = bytes[6..12].iter().copied().filter(|&b| b > 0);
+        let min_val = non_zero.clone().min().ok_or(RazerError::InvalidValue {
+            value: 0,
+            type_name: "FanRpmLimits",
+        })?;
+        let max_val = non_zero.max().ok_or(RazerError::InvalidValue {
+            value: 0,
+            type_name: "FanRpmLimits",
+        })?;
+        Ok(Self {
+            min_rpm: min_val as u16 * 100,
+            max_rpm: max_val as u16 * 100,
+        })
+    }
+}
+
+impl std::fmt::Display for FanRpmLimits {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}-{} RPM", self.min_rpm, self.max_rpm)
+    }
+}
+
 /// 24-bit RGB color value for keyboard lighting.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Rgb {
@@ -442,5 +521,28 @@ mod tests {
         assert_eq!(PowerSource::Battery.to_string(), "Battery");
         assert_eq!(PowerSource::UsbC.to_string(), "USB-C");
         assert_eq!(PowerSource::Other(0x02).to_string(), "Other (0x02)");
+    }
+
+    #[test]
+    fn test_firmware_version_try_from() {
+        let ver = FirmwareVersion::try_from(&[1u8, 4, 0, 0][..]).unwrap();
+        assert_eq!(ver.to_string(), "1.4.0.0");
+        assert!(FirmwareVersion::try_from(&[1u8, 4][..]).is_err());
+    }
+
+    #[test]
+    fn test_fan_rpm_limits_try_from() {
+        let raw = [0u8, 0, 0, 0, 0, 0, 0x17, 0x17, 0x2a, 0x39, 0x39, 0x39];
+        let limits = FanRpmLimits::try_from(&raw[..]).unwrap();
+        assert_eq!(
+            limits,
+            FanRpmLimits {
+                min_rpm: 2300,
+                max_rpm: 5700
+            }
+        );
+        assert_eq!(limits.to_string(), "2300-5700 RPM");
+        assert!(FanRpmLimits::try_from(&[0u8; 12][..]).is_err());
+        assert!(FanRpmLimits::try_from(&[0u8; 6][..]).is_err());
     }
 }

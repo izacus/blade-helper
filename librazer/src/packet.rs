@@ -109,8 +109,9 @@ impl Packet {
         if self.remaining_packets != report.remaining_packets
             && (self.command_class, self.command_id) != (0x07, 0x92) /* 0x0792 (bho) has special handling */
             && (self.command_class, self.command_id) != (0x07, 0x8f) /* 0x078f flags register has special handling */
-            && (self.command_class, self.command_id) != (0x07, 0x8c)
-        /* 0x078c power source query returns rem=0x0002 */
+            && (self.command_class, self.command_id) != (0x07, 0x8c) /* 0x078c power source query returns rem=0x0002 */
+            && (self.command_class, self.command_id) != (0x0d, 0x83)
+        /* 0x0d83 fan RPM limits query returns rem=0x000c */
         {
             return Err(RazerError::ResponseMismatch);
         }
@@ -220,5 +221,20 @@ mod tests {
         response.remaining_packets = 0x0200; // big-endian 0x0002 on wire
         let matched = response.ensure_matches_report(&report).unwrap();
         assert_eq!(matched.get_args(), &[0x04, 0x0c]);
+    }
+
+    #[test]
+    fn test_ensure_matches_report_allows_0d83_remaining_packets() {
+        let report = Packet::new(0x0d83, &[0x00; 12]);
+        let mut response = Packet::new(
+            0x0d83,
+            &[0, 0, 0, 0, 0, 0, 0x17, 0x17, 0x2a, 0x39, 0x39, 0x39],
+        );
+        response.id = report.id;
+        response.status = CommandStatus::Successful as u8;
+        response.remaining_packets = 0x0c00; // big-endian 0x000c on wire
+        let matched = response.ensure_matches_report(&report).unwrap();
+        assert_eq!(matched.get_args()[6], 0x17);
+        assert_eq!(matched.get_args()[9], 0x39);
     }
 }

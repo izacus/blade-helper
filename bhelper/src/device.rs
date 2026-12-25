@@ -134,6 +134,16 @@ impl BladeDevice {
         self.features().contains(&feature)
     }
 
+    pub fn firmware_version(&self) -> Option<types::FirmwareVersion> {
+        command::get_firmware_version(&self.inner).ok()
+    }
+
+    pub fn fan_rpm_range(&self) -> (u16, u16) {
+        command::get_fan_rpm_limits(&self.inner)
+            .map(|l| (l.min_rpm, l.max_rpm))
+            .unwrap_or(self.inner.info.fan_rpm_range)
+    }
+
     pub fn read_state(&self) -> Result<DeviceState> {
         let mut state = DeviceState::default();
 

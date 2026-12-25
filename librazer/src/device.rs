@@ -280,7 +280,10 @@ impl Device {
         for pid in &enumeration.pids {
             let desc = Device::generic_descriptor(*pid);
             match Device::new(desc) {
-                Ok(device) => {
+                Ok(mut device) => {
+                    if let Ok(limits) = command::get_fan_rpm_limits(&device) {
+                        device.info.fan_rpm_range = (limits.min_rpm, limits.max_rpm);
+                    }
                     let features = device.probe_features();
                     return Ok(ProbedDevice {
                         device,

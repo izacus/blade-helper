@@ -111,6 +111,9 @@ pub struct JsonDeviceInfo {
     pub name: String,
     pub model: String,
     pub pid: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub firmware: Option<String>,
+    pub fan_rpm_range: (u16, u16),
     pub features: Vec<String>,
 }
 
@@ -247,6 +250,8 @@ mod tests {
                 name: "Unrecognized Razer Laptop".to_string(),
                 model: "RZ09-9999".to_string(),
                 pid: "0x02ff".to_string(),
+                firmware: Some("1.4.0.0".to_string()),
+                fan_rpm_range: (2300, 5700),
                 features: vec!["perf".to_string(), "fan".to_string()],
             },
             recognized: false,

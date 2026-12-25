@@ -6,11 +6,27 @@ use crate::settings::{
 use colored::*;
 use librazer::types::PerfMode;
 
+fn build_json_device_info(device: &BladeDevice) -> JsonDeviceInfo {
+    JsonDeviceInfo {
+        name: device.name().to_string(),
+        model: device.model().to_string(),
+        pid: format!("{:#06x}", device.pid()),
+        firmware: device.firmware_version().map(|v| v.to_string()),
+        fan_rpm_range: device.fan_rpm_range(),
+        features: device.features().iter().map(|s| s.to_string()).collect(),
+    }
+}
+
 pub fn print_device_info(device: &BladeDevice) {
     println!("{}", "Device Information".bold().cyan());
     println!("  {}     {}", "Name:".dimmed(), device.name());
     println!("  {}    {}", "Model:".dimmed(), device.model());
     println!("  {}      {:#06x}", "PID:".dimmed(), device.pid());
+    if let Some(fw) = device.firmware_version() {
+        println!("  {} {}", "Firmware:".dimmed(), fw);
+    }
+    let (min_rpm, max_rpm) = device.fan_rpm_range();
+    println!("  {} {}-{} RPM", "Fan Range:".dimmed(), min_rpm, max_rpm);
     println!();
     println!("{}", "Supported Features:".bold().cyan());
     for feature in device.features() {
@@ -19,12 +35,7 @@ pub fn print_device_info(device: &BladeDevice) {
 }
 
 pub fn print_device_info_json(device: &BladeDevice) {
-    let info = JsonDeviceInfo {
-        name: device.name().to_string(),
-        model: device.model().to_string(),
-        pid: format!("{:#06x}", device.pid()),
-        features: device.features().iter().map(|s| s.to_string()).collect(),
-    };
+    let info = build_json_device_info(device);
     println!("{}", serde_json::to_string_pretty(&info).unwrap());
 }
 
@@ -36,6 +47,11 @@ pub fn print_probed_device_info(device: &BladeDevice, state: &DeviceState) {
     println!("  {}     {}", "Name:".dimmed(), device.name());
     println!("  {}    {}", "Model:".dimmed(), device.model());
     println!("  {}      {:#06x}", "PID:".dimmed(), device.pid());
+    if let Some(fw) = device.firmware_version() {
+        println!("  {} {}", "Firmware:".dimmed(), fw);
+    }
+    let (min_rpm, max_rpm) = device.fan_rpm_range();
+    println!("  {} {}-{} RPM", "Fan Range:".dimmed(), min_rpm, max_rpm);
     println!();
     println!("{}", "Detected Features:".bold().cyan());
     if device.features().is_empty() {
@@ -52,12 +68,7 @@ pub fn print_probed_device_info(device: &BladeDevice, state: &DeviceState) {
 
 pub fn print_probed_device_info_json(device: &BladeDevice, state: &DeviceState) {
     let output = JsonProbedDeviceInfo {
-        device: JsonDeviceInfo {
-            name: device.name().to_string(),
-            model: device.model().to_string(),
-            pid: format!("{:#06x}", device.pid()),
-            features: device.features().iter().map(|s| s.to_string()).collect(),
-        },
+        device: build_json_device_info(device),
         recognized: false,
         detected_settings: JsonDeviceState::from(state),
     };
@@ -166,12 +177,7 @@ pub fn print_status_json(device: &BladeDevice, state: &DeviceState) {
     }
 
     let output = StatusOutput {
-        device: JsonDeviceInfo {
-            name: device.name().to_string(),
-            model: device.model().to_string(),
-            pid: format!("{:#06x}", device.pid()),
-            features: device.features().iter().map(|s| s.to_string()).collect(),
-        },
+        device: build_json_device_info(device),
         state: JsonDeviceState::from(state),
     };
     println!("{}", serde_json::to_string_pretty(&output).unwrap());
