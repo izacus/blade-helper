@@ -23,7 +23,7 @@ mod app {
         OneTimeCharge, PerfMode, PowerSource,
     };
     use log::{debug, error, warn};
-    use slint::{CloseRequestResponse, ComponentHandle, SharedString, Timer, TimerMode, Weak};
+    use slint::{CloseRequestResponse, ComponentHandle, SharedString, Timer, TimerMode};
     use std::cell::{Cell, RefCell};
     use std::rc::Rc;
     use std::sync::atomic::{AtomicBool, Ordering};
@@ -530,6 +530,26 @@ mod app {
     thread_local! {
         static TRAY_ICON: RefCell<Option<TrayIcon>> = const { RefCell::new(None) };
         static LAST_TOOLTIP: RefCell<String> = const { RefCell::new(String::new()) };
+        static ACTIVE_WINDOW: RefCell<Option<MainWindow>> = const { RefCell::new(None) };
+        static CACHED_SNAPSHOT: RefCell<Option<(DeviceSnapshot, BatteryTelemetry)>> =
+            const { RefCell::new(None) };
+        static CACHED_DISPLAY: RefCell<Option<InternalDisplayState>> = const { RefCell::new(None) };
+    }
+
+    fn with_active_window(f: impl FnOnce(&MainWindow)) {
+        ACTIVE_WINDOW.with(|slot| {
+            if let Some(w) = slot.borrow().as_ref() {
+                f(w);
+            }
+        });
+    }
+
+    fn destroy_active_window() {
+        let old = ACTIVE_WINDOW.with(|slot| slot.borrow_mut().take());
+        if let Some(w) = old {
+            let _ = w.hide();
+            drop(w);
+        }
     }
 
     fn set_tray_tooltip(text: &str) {
@@ -680,21 +700,10 @@ mod app {
     }
 
     enum WorkerCmd {
-        Ipc {
-            ui: Weak<MainWindow>,
-            request: Request,
-        },
-        QueryDisplay {
-            ui: Weak<MainWindow>,
-        },
-        SetDisplayHz {
-            ui: Weak<MainWindow>,
-            hz: u32,
-        },
-        SetDisplayDrr {
-            ui: Weak<MainWindow>,
-            enable: bool,
-        },
+        Ipc { request: Request },
+        QueryDisplay,
+        SetDisplayHz { hz: u32 },
+        SetDisplayDrr { enable: bool },
     }
 
     static WORKER_TX: OnceLock<mpsc::Sender<WorkerCmd>> = OnceLock::new();
@@ -705,7 +714,7 @@ mod app {
             std::thread::spawn(move || {
                 while let Ok(cmd) = rx.recv() {
                     match cmd {
-                        WorkerCmd::Ipc { ui, request } => {
+                        WorkerCmd::Ipc { request } => {
                             let is_status_poll = matches!(request, Request::GetStatus);
                             let res = ipc::send_default_request(&request);
                             let bat = if matches!(res, Ok(Response::Status { .. })) {
@@ -713,22 +722,30 @@ mod app {
                             } else {
                                 None
                             };
-                            let _ = slint::invoke_from_event_loop(move || {
-                                let Some(w) = ui.upgrade() else { return };
-                                match res {
-                                    Ok(Response::Status { snapshot }) => {
-                                        let bat = bat.unwrap_or_default();
-                                        apply_snapshot(&w, &snapshot, &bat);
+                            let _ = slint::invoke_from_event_loop(move || match res {
+                                Ok(Response::Status { snapshot }) => {
+                                    let bat = bat.unwrap_or_default();
+                                    set_tray_tooltip(&format_tray_tooltip(
+                                        snapshot.perf_mode,
+                                        snapshot.power_source,
+                                    ));
+                                    CACHED_SNAPSHOT.with(|slot| {
+                                        *slot.borrow_mut() = Some((*snapshot.clone(), bat.clone()));
+                                    });
+                                    with_active_window(|w| {
+                                        apply_snapshot(w, &snapshot, &bat);
                                         if w.window().is_visible() {
-                                            apply_monitor_bounds(&w, false);
+                                            apply_monitor_bounds(w, false);
                                             Timer::single_shot(Duration::from_millis(20), || {
                                                 reposition_after_layout();
                                             });
                                         }
-                                    }
-                                    Ok(Response::Pong) => {}
-                                    Ok(Response::Error { message }) => {
-                                        warn!("Daemon returned error: {}", message);
+                                    });
+                                }
+                                Ok(Response::Pong) => {}
+                                Ok(Response::Error { message }) => {
+                                    warn!("Daemon returned error: {}", message);
+                                    with_active_window(|w| {
                                         if !w.get_connected() {
                                             w.set_device_name(SharedString::from(
                                                 "BladeHelper — Device Unavailable",
@@ -738,15 +755,18 @@ mod app {
                                             "Error: {}",
                                             message
                                         )));
-                                        // Re-sync optimistic UI controls back to EC truth on mutation error
-                                        if !is_status_poll {
-                                            send_and_update(&w, Request::GetStatus);
-                                        }
+                                    });
+                                    // Re-sync optimistic UI controls back to EC truth on mutation error
+                                    if !is_status_poll {
+                                        send_and_update(Request::GetStatus);
                                     }
-                                    Err(e) => {
-                                        debug!("IPC request failed: {}", e);
+                                }
+                                Err(e) => {
+                                    debug!("IPC request failed: {}", e);
+                                    set_tray_tooltip("BladeHelper — Service Offline");
+                                    CACHED_SNAPSHOT.with(|slot| *slot.borrow_mut() = None);
+                                    with_active_window(|w| {
                                         w.set_connected(false);
-                                        set_tray_tooltip("BladeHelper — Service Offline");
                                         w.set_device_name(SharedString::from(
                                             "BladeHelper — Service Offline",
                                         ));
@@ -758,48 +778,51 @@ mod app {
                                             "Cannot reach bladehelper-daemon ({}). Start the BladeHelperDaemon service and click Retry.",
                                             e
                                         )));
-                                    }
+                                    });
                                 }
                             });
                         }
-                        WorkerCmd::QueryDisplay { ui } => {
+                        WorkerCmd::QueryDisplay => {
                             let disp = query_internal_display();
                             let _ = slint::invoke_from_event_loop(move || {
-                                if let Some(w) = ui.upgrade() {
-                                    apply_display_state_value(&w, &disp);
+                                CACHED_DISPLAY.with(|slot| *slot.borrow_mut() = Some(disp.clone()));
+                                with_active_window(|w| {
+                                    apply_display_state_value(w, &disp);
                                     if w.window().is_visible() {
-                                        apply_monitor_bounds(&w, false);
+                                        apply_monitor_bounds(w, false);
                                         Timer::single_shot(Duration::from_millis(20), || {
                                             reposition_after_layout();
                                         });
                                     }
-                                }
+                                });
                             });
                         }
-                        WorkerCmd::SetDisplayHz { ui, hz } => {
+                        WorkerCmd::SetDisplayHz { hz } => {
                             let err = set_internal_refresh_rate(hz).err();
                             let disp = query_internal_display();
                             let _ = slint::invoke_from_event_loop(move || {
-                                if let Some(w) = ui.upgrade() {
-                                    if let Some(e) = err {
+                                CACHED_DISPLAY.with(|slot| *slot.borrow_mut() = Some(disp.clone()));
+                                with_active_window(|w| {
+                                    if let Some(ref e) = err {
                                         warn!("Failed to set display refresh rate: {}", e);
-                                        w.set_status_message(SharedString::from(e));
+                                        w.set_status_message(SharedString::from(e.as_str()));
                                     }
-                                    apply_display_state_value(&w, &disp);
-                                }
+                                    apply_display_state_value(w, &disp);
+                                });
                             });
                         }
-                        WorkerCmd::SetDisplayDrr { ui, enable } => {
+                        WorkerCmd::SetDisplayDrr { enable } => {
                             let err = set_internal_drr(enable).err();
                             let disp = query_internal_display();
                             let _ = slint::invoke_from_event_loop(move || {
-                                if let Some(w) = ui.upgrade() {
-                                    if let Some(e) = err {
+                                CACHED_DISPLAY.with(|slot| *slot.borrow_mut() = Some(disp.clone()));
+                                with_active_window(|w| {
+                                    if let Some(ref e) = err {
                                         warn!("Failed to toggle dynamic refresh rate: {}", e);
-                                        w.set_status_message(SharedString::from(e));
+                                        w.set_status_message(SharedString::from(e.as_str()));
                                     }
-                                    apply_display_state_value(&w, &disp);
-                                }
+                                    apply_display_state_value(w, &disp);
+                                });
                             });
                         }
                     }
@@ -809,98 +832,17 @@ mod app {
         })
     }
 
-    fn apply_display_state(ui: &MainWindow) {
-        let _ = worker_tx().send(WorkerCmd::QueryDisplay { ui: ui.as_weak() });
+    fn apply_display_state() {
+        let _ = worker_tx().send(WorkerCmd::QueryDisplay);
     }
 
-    fn send_and_update(ui: &MainWindow, request: Request) {
-        let _ = worker_tx().send(WorkerCmd::Ipc {
-            ui: ui.as_weak(),
-            request,
-        });
+    fn send_and_update(request: Request) {
+        let _ = worker_tx().send(WorkerCmd::Ipc { request });
     }
 
-    pub fn run() -> Result<(), Box<dyn std::error::Error>> {
-        env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
-
-        // Single-instance guard: if already running, signal existing instance to show UI and exit
-        let Some(instance_guard) = SingleInstanceGuard::acquire_or_signal_existing() else {
-            return Ok(());
-        };
-
-        let ui = MainWindow::new()?;
-        let (tray, tray_ids) = create_tray()?;
-        TRAY_ICON.with(|slot| *slot.borrow_mut() = Some(tray));
-
-        // Track when the popup was shown, whether it gained foreground focus, and
-        // create timers/hide_popup FIRST so every hide path (X, Escape, Alt+F4, links) stops timers!
-        let shown_at: Rc<Cell<Option<Instant>>> = Rc::new(Cell::new(None));
-        let ever_focused: Rc<Cell<bool>> = Rc::new(Cell::new(false));
-        let focus_timer = Rc::new(Timer::default());
-        let poll_timer = Rc::new(Timer::default());
-        let anim_timer = Rc::new(Timer::default());
-        let hidden_at: Rc<Cell<Option<Instant>>> = Rc::new(Cell::new(None));
-
-        let hide_popup = {
-            let ui_weak = ui.as_weak();
-            let shown = shown_at.clone();
-            let focused = ever_focused.clone();
-            let hidden = hidden_at.clone();
-            let ft = focus_timer.clone();
-            let pt = poll_timer.clone();
-            let at = anim_timer.clone();
-            Rc::new(move |record_auto_hide: bool| {
-                shown.set(None);
-                focused.set(false);
-                if record_auto_hide {
-                    hidden.set(Some(Instant::now()));
-                }
-                ft.stop();
-                pt.stop();
-                at.stop();
-
-                let Some(w) = ui_weak.upgrade() else { return };
-                // Cancel any active slider drag before synthetic pointer release so hiding
-                // mid-drag never accidentally commits a bogus value
-                w.set_drag_cancel_seq(w.get_drag_cancel_seq().wrapping_add(1));
-                // Ensure no TouchArea/slider retains a stale mouse grab across hide/show
-                w.window()
-                    .dispatch_event(slint::platform::WindowEvent::PointerReleased {
-                        position: slint::LogicalPosition::new(-1.0, -1.0),
-                        button: slint::platform::PointerEventButton::Left,
-                    });
-                w.window()
-                    .dispatch_event(slint::platform::WindowEvent::PointerExited);
-                if !w.window().is_visible() {
-                    return;
-                }
-                let hwnd = find_own_bladehelper_hwnd();
-                if animations_enabled() && !hwnd.is_null() {
-                    let start = Instant::now();
-                    let dur = Duration::from_millis(80);
-                    let ui_fade = ui_weak.clone();
-                    let at_inner = at.clone();
-                    at.start(TimerMode::Repeated, Duration::from_millis(16), move || {
-                        let t = start.elapsed().as_secs_f32() / dur.as_secs_f32();
-                        let h = find_own_bladehelper_hwnd();
-                        if t >= 1.0 {
-                            at_inner.stop();
-                            set_window_alpha(h, 0);
-                            if let Some(win) = ui_fade.upgrade() {
-                                let _ = win.hide();
-                            }
-                            set_window_alpha(h, 255);
-                        } else {
-                            set_window_alpha(h, ease_out_alpha(t, 255, 0));
-                        }
-                    });
-                } else {
-                    let _ = w.hide();
-                }
-            })
-        };
-
-        // Clicking window close (X or Alt+F4) hides to tray and stops all active timers
+    /// Attaches all UI callbacks to a freshly created `MainWindow`.
+    fn wire_window_callbacks(ui: &MainWindow, hide_popup: Rc<dyn Fn(bool)>) {
+        // Clicking window close (X or Alt+F4) hides/destroys the popup and stops all active timers
         let hide_close = hide_popup.clone();
         ui.window().on_close_requested(move || {
             hide_close(false);
@@ -957,55 +899,32 @@ mod app {
         }
 
         // Wire UI callbacks -> bladehelper-daemon IPC
-        {
-            let weak = ui.as_weak();
-            ui.on_refresh_clicked(move || {
-                if let Some(w) = weak.upgrade() {
-                    send_and_update(&w, Request::ResumeControl);
-                }
+        ui.on_refresh_clicked(|| {
+            send_and_update(Request::ResumeControl);
+        });
+        ui.on_perf_mode_selected(|idx| {
+            send_and_update(Request::SetPerfMode {
+                mode: index_to_perf_mode(idx),
             });
-        }
-        {
-            let weak = ui.as_weak();
-            ui.on_perf_mode_selected(move |idx| {
-                if let Some(w) = weak.upgrade() {
-                    send_and_update(
-                        &w,
-                        Request::SetPerfMode {
-                            mode: index_to_perf_mode(idx),
-                        },
-                    );
-                }
-            });
-        }
-        {
-            let weak = ui.as_weak();
-            ui.on_cpu_boost_selected(move |idx| {
-                if let Some(w) = weak.upgrade() {
-                    let boost = match idx {
-                        0 => CpuBoost::Low,
-                        1 => CpuBoost::Medium,
-                        2 => CpuBoost::High,
-                        3 => CpuBoost::Boost,
-                        _ => CpuBoost::Overclock,
-                    };
-                    send_and_update(&w, Request::SetCpuBoost { boost });
-                }
-            });
-        }
-        {
-            let weak = ui.as_weak();
-            ui.on_gpu_boost_selected(move |idx| {
-                if let Some(w) = weak.upgrade() {
-                    let boost = match idx {
-                        0 => GpuBoost::Low,
-                        1 => GpuBoost::Medium,
-                        _ => GpuBoost::High,
-                    };
-                    send_and_update(&w, Request::SetGpuBoost { boost });
-                }
-            });
-        }
+        });
+        ui.on_cpu_boost_selected(|idx| {
+            let boost = match idx {
+                0 => CpuBoost::Low,
+                1 => CpuBoost::Medium,
+                2 => CpuBoost::High,
+                3 => CpuBoost::Boost,
+                _ => CpuBoost::Overclock,
+            };
+            send_and_update(Request::SetCpuBoost { boost });
+        });
+        ui.on_gpu_boost_selected(|idx| {
+            let boost = match idx {
+                0 => GpuBoost::Low,
+                1 => GpuBoost::Medium,
+                _ => GpuBoost::High,
+            };
+            send_and_update(Request::SetGpuBoost { boost });
+        });
         {
             let weak = ui.as_weak();
             ui.on_fan_mode_toggled(move |manual| {
@@ -1023,42 +942,26 @@ mod app {
                             gpu_rpm: None,
                         }
                     };
-                    send_and_update(&w, req);
+                    send_and_update(req);
                 }
             });
         }
-        {
-            let weak = ui.as_weak();
-            ui.on_fan_rpm_changed(move |rpm| {
-                if let Some(w) = weak.upgrade() {
-                    send_and_update(
-                        &w,
-                        Request::SetFan {
-                            mode: FanMode::Manual,
-                            rpm: Some(rpm as u16),
-                            gpu_rpm: None,
-                        },
-                    );
-                }
+        ui.on_fan_rpm_changed(|rpm| {
+            send_and_update(Request::SetFan {
+                mode: FanMode::Manual,
+                rpm: Some(rpm as u16),
+                gpu_rpm: None,
             });
-        }
-        {
-            let weak = ui.as_weak();
-            ui.on_max_fan_toggled(move |enable| {
-                if let Some(w) = weak.upgrade() {
-                    send_and_update(
-                        &w,
-                        Request::SetMaxFanSpeed {
-                            mode: if enable {
-                                MaxFanSpeedMode::Enable
-                            } else {
-                                MaxFanSpeedMode::Disable
-                            },
-                        },
-                    );
-                }
+        });
+        ui.on_max_fan_toggled(|enable| {
+            send_and_update(Request::SetMaxFanSpeed {
+                mode: if enable {
+                    MaxFanSpeedMode::Enable
+                } else {
+                    MaxFanSpeedMode::Disable
+                },
             });
-        }
+        });
         {
             let weak = ui.as_weak();
             ui.on_auto_switch_changed(move |enabled, ac_idx, bat_idx| {
@@ -1071,7 +974,7 @@ mod app {
                         disable_lid_logo_on_battery: w.get_disable_lid_logo_on_battery(),
                         ..DaemonConfig::default()
                     };
-                    send_and_update(&w, Request::UpdateConfig { config });
+                    send_and_update(Request::UpdateConfig { config });
                 }
             });
         }
@@ -1090,66 +993,40 @@ mod app {
                     } else {
                         BatteryChargeLimit::disabled()
                     };
-                    send_and_update(&w, Request::SetBatteryCare { limit: bcl });
+                    send_and_update(Request::SetBatteryCare { limit: bcl });
                 }
             });
         }
-        {
-            let weak = ui.as_weak();
-            ui.on_one_time_charge_toggled(move |enable| {
-                if let Some(w) = weak.upgrade() {
-                    send_and_update(
-                        &w,
-                        Request::SetOneTimeCharge {
-                            mode: if enable {
-                                OneTimeCharge::Enable
-                            } else {
-                                OneTimeCharge::Disable
-                            },
-                        },
-                    );
-                }
+        ui.on_one_time_charge_toggled(|enable| {
+            send_and_update(Request::SetOneTimeCharge {
+                mode: if enable {
+                    OneTimeCharge::Enable
+                } else {
+                    OneTimeCharge::Disable
+                },
             });
-        }
-        {
-            let weak = ui.as_weak();
-            ui.on_keyboard_brightness_changed(move |brightness| {
-                if let Some(w) = weak.upgrade() {
-                    send_and_update(
-                        &w,
-                        Request::SetKeyboardBrightness {
-                            brightness: brightness.clamp(0, 255) as u8,
-                        },
-                    );
-                }
+        });
+        ui.on_keyboard_brightness_changed(|brightness| {
+            send_and_update(Request::SetKeyboardBrightness {
+                brightness: brightness.clamp(0, 255) as u8,
             });
-        }
-        {
-            let weak = ui.as_weak();
-            ui.on_fn_key_selected(move |idx| {
-                if let Some(w) = weak.upgrade() {
-                    let mode = if idx == 1 {
-                        FnKeyMode::Multimedia
-                    } else {
-                        FnKeyMode::Function
-                    };
-                    send_and_update(&w, Request::SetFnKeyMode { mode });
-                }
-            });
-        }
-        {
-            let weak = ui.as_weak();
-            ui.on_logo_selected(move |idx| {
-                if let Some(w) = weak.upgrade() {
-                    let mode = match idx {
-                        1 => LogoMode::Static,
-                        2 => LogoMode::Breathing,
-                        _ => LogoMode::Off,
-                    };
-                    send_and_update(&w, Request::SetLogoMode { mode });
-                }
-            });
-        }
+        });
+        ui.on_fn_key_selected(|idx| {
+            let mode = if idx == 1 {
+                FnKeyMode::Multimedia
+            } else {
+                FnKeyMode::Function
+            };
+            send_and_update(Request::SetFnKeyMode { mode });
+        });
+        ui.on_logo_selected(|idx| {
+            let mode = match idx {
+                1 => LogoMode::Static,
+                2 => LogoMode::Breathing,
+                _ => LogoMode::Off,
+            };
+            send_and_update(Request::SetLogoMode { mode });
+        });
         {
             let weak = ui.as_weak();
             ui.on_disable_lid_logo_on_battery_toggled(move |disable| {
@@ -1164,7 +1041,7 @@ mod app {
                         disable_lid_logo_on_battery: disable,
                         ..DaemonConfig::default()
                     };
-                    send_and_update(&w, Request::UpdateConfig { config });
+                    send_and_update(Request::UpdateConfig { config });
                 }
             });
         }
@@ -1188,55 +1065,154 @@ mod app {
                 hide_dl(false);
             });
         }
-        {
-            let weak = ui.as_weak();
-            ui.on_display_refresh_rate_selected(move |hz| {
-                let _ = worker_tx().send(WorkerCmd::SetDisplayHz {
-                    ui: weak.clone(),
-                    hz: hz as u32,
-                });
-            });
-        }
-        {
-            let weak = ui.as_weak();
-            ui.on_display_drr_toggled(move |enable| {
-                let _ = worker_tx().send(WorkerCmd::SetDisplayDrr {
-                    ui: weak.clone(),
-                    enable,
-                });
-            });
-        }
+        ui.on_display_refresh_rate_selected(|hz| {
+            let _ = worker_tx().send(WorkerCmd::SetDisplayHz { hz: hz as u32 });
+        });
+        ui.on_display_drr_toggled(|enable| {
+            let _ = worker_tx().send(WorkerCmd::SetDisplayDrr { enable });
+        });
+    }
 
-        // Re-enable daemon control if it was paused on a previous UI Exit, and fetch initial state
-        send_and_update(&ui, Request::ResumeControl);
-        apply_display_state(&ui);
+    pub fn run() -> Result<(), Box<dyn std::error::Error>> {
+        env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
 
-        let show_popup = {
-            let ui_weak = ui.as_weak();
+        // Single-instance guard: if already running, signal existing instance to show UI and exit
+        let Some(instance_guard) = SingleInstanceGuard::acquire_or_signal_existing() else {
+            return Ok(());
+        };
+
+        // Create only the tray icon at startup; MainWindow (and its HWND/GPU surface) is
+        // created lazily on open and destroyed on close to keep idle memory minimal.
+        let (tray, tray_ids) = create_tray()?;
+        TRAY_ICON.with(|slot| *slot.borrow_mut() = Some(tray));
+
+        // Track when the popup was shown, whether it gained foreground focus, and
+        // create timers/hide_popup FIRST so every hide path (X, Escape, Alt+F4, links) stops timers!
+        let shown_at: Rc<Cell<Option<Instant>>> = Rc::new(Cell::new(None));
+        let ever_focused: Rc<Cell<bool>> = Rc::new(Cell::new(false));
+        let focus_timer = Rc::new(Timer::default());
+        let poll_timer = Rc::new(Timer::default());
+        let anim_timer = Rc::new(Timer::default());
+        let hidden_at: Rc<Cell<Option<Instant>>> = Rc::new(Cell::new(None));
+
+        let hide_popup: Rc<dyn Fn(bool)> = {
+            let shown = shown_at.clone();
+            let focused = ever_focused.clone();
+            let hidden = hidden_at.clone();
+            let ft = focus_timer.clone();
+            let pt = poll_timer.clone();
+            let at = anim_timer.clone();
+            Rc::new(move |record_auto_hide: bool| {
+                shown.set(None);
+                focused.set(false);
+                if record_auto_hide {
+                    hidden.set(Some(Instant::now()));
+                }
+                ft.stop();
+                pt.stop();
+                at.stop();
+
+                let mut is_visible = false;
+                with_active_window(|w| {
+                    // Cancel any active slider drag before synthetic pointer release
+                    w.set_drag_cancel_seq(w.get_drag_cancel_seq().wrapping_add(1));
+                    w.window()
+                        .dispatch_event(slint::platform::WindowEvent::PointerReleased {
+                            position: slint::LogicalPosition::new(-1.0, -1.0),
+                            button: slint::platform::PointerEventButton::Left,
+                        });
+                    w.window()
+                        .dispatch_event(slint::platform::WindowEvent::PointerExited);
+                    is_visible = w.window().is_visible();
+                });
+                if !is_visible {
+                    destroy_active_window();
+                    return;
+                }
+                let hwnd = find_own_bladehelper_hwnd();
+                if animations_enabled() && !hwnd.is_null() {
+                    let start = Instant::now();
+                    let dur = Duration::from_millis(80);
+                    let at_inner = at.clone();
+                    at.start(TimerMode::Repeated, Duration::from_millis(16), move || {
+                        let t = start.elapsed().as_secs_f32() / dur.as_secs_f32();
+                        let h = find_own_bladehelper_hwnd();
+                        if t >= 1.0 {
+                            at_inner.stop();
+                            set_window_alpha(h, 0);
+                            destroy_active_window();
+                        } else {
+                            set_window_alpha(h, ease_out_alpha(t, 255, 0));
+                        }
+                    });
+                } else {
+                    destroy_active_window();
+                }
+            })
+        };
+
+        let show_popup: Rc<dyn Fn()> = {
             let shown = shown_at.clone();
             let focused = ever_focused.clone();
             let ft = focus_timer.clone();
             let pt = poll_timer.clone();
             let at = anim_timer.clone();
-            let hide_for_focus = hide_popup.clone();
+            let hide_for_win = hide_popup.clone();
             Rc::new(move || {
-                let Some(w) = ui_weak.upgrade() else { return };
                 at.stop();
                 USER_DRAGGED.store(false, Ordering::Relaxed);
-                apply_monitor_bounds(&w, true);
-                send_and_update(&w, Request::GetStatus);
-                apply_display_state(&w);
-                let animate = animations_enabled();
-                let pre_hwnd = find_own_bladehelper_hwnd();
-                if !pre_hwnd.is_null() {
-                    apply_win11_flyout_style(pre_hwnd);
-                    set_window_alpha(pre_hwnd, if animate { 0 } else { 255 });
+
+                // Create a fresh MainWindow on demand (reusing only if mid-fade-out)
+                let already_exists = ACTIVE_WINDOW.with(|slot| slot.borrow().is_some());
+                if !already_exists {
+                    let ui = match MainWindow::new() {
+                        Ok(w) => w,
+                        Err(e) => {
+                            error!("Failed to create MainWindow: {}", e);
+                            return;
+                        }
+                    };
+                    wire_window_callbacks(&ui, hide_for_win.clone());
+                    // Pre-populate immediately from last cached telemetry (no blank flash)
+                    CACHED_SNAPSHOT.with(|slot| {
+                        if let Some((ref snap, ref bat)) = *slot.borrow() {
+                            apply_snapshot(&ui, snap, bat);
+                        }
+                    });
+                    CACHED_DISPLAY.with(|slot| {
+                        if let Some(ref disp) = *slot.borrow() {
+                            apply_display_state_value(&ui, disp);
+                        }
+                    });
+                    ACTIVE_WINDOW.with(|slot| *slot.borrow_mut() = Some(ui));
                 }
-                if let Err(e) = w.show() {
-                    error!("Failed to show window: {}", e);
+
+                send_and_update(Request::GetStatus);
+                apply_display_state();
+                let animate = animations_enabled();
+                let mut shown_ok = false;
+                with_active_window(|w| {
+                    apply_monitor_bounds(w, true);
+                    let pre_hwnd = find_own_bladehelper_hwnd();
+                    if !pre_hwnd.is_null() {
+                        apply_win11_flyout_style(pre_hwnd);
+                        set_window_alpha(pre_hwnd, if animate { 0 } else { 255 });
+                    }
+                    match w.show() {
+                        Ok(()) => {
+                            w.invoke_focus_root();
+                            shown_ok = true;
+                        }
+                        Err(e) => {
+                            error!("Failed to show window: {}", e);
+                        }
+                    }
+                });
+                if !shown_ok {
+                    destroy_active_window();
                     return;
                 }
-                w.invoke_focus_root();
+
                 position_and_focus_window(true, true);
                 let hwnd = find_own_bladehelper_hwnd();
                 if animate && !hwnd.is_null() {
@@ -1257,11 +1233,10 @@ mod app {
                 } else {
                     set_window_alpha(hwnd, 255);
                 }
-                let ui_settle = ui_weak.clone();
-                Timer::single_shot(Duration::from_millis(30), move || {
-                    if let Some(w2) = ui_settle.upgrade() {
-                        apply_monitor_bounds(&w2, false);
-                    }
+                Timer::single_shot(Duration::from_millis(30), || {
+                    with_active_window(|w2| {
+                        apply_monitor_bounds(w2, false);
+                    });
                     position_and_focus_window(false, true);
                 });
                 shown.set(Some(Instant::now()));
@@ -1270,7 +1245,7 @@ mod app {
                 // Start focus-loss watcher only while popup is visible
                 let shown_f = shown.clone();
                 let focused_f = focused.clone();
-                let hide_f = hide_for_focus.clone();
+                let hide_f = hide_for_win.clone();
                 ft.start(TimerMode::Repeated, Duration::from_millis(120), move || {
                     if let Some(t) = shown_f.get() {
                         if is_own_window_foreground() {
@@ -1282,26 +1257,30 @@ mod app {
                 });
 
                 // Start telemetry refresh (2.5s) only while popup is visible
-                let ui_p = ui_weak.clone();
-                pt.start(
-                    TimerMode::Repeated,
-                    Duration::from_millis(2500),
-                    move || {
-                        if let Some(w) = ui_p.upgrade() {
-                            if w.window().is_visible() {
-                                send_and_update(&w, Request::GetStatus);
-                            }
-                        }
-                    },
-                );
+                pt.start(TimerMode::Repeated, Duration::from_millis(2500), || {
+                    let visible = ACTIVE_WINDOW.with(|slot| {
+                        slot.borrow()
+                            .as_ref()
+                            .is_some_and(|w| w.window().is_visible())
+                    });
+                    if visible {
+                        send_and_update(Request::GetStatus);
+                    }
+                });
             })
         };
 
-        // Show popup on launch unless started with --minimized / --tray (for login autostart)
+        // Re-enable daemon control & warm cached snapshot/tooltip once the event loop starts
+        // (without creating MainWindow when launched --minimized at boot)
         let start_minimized = std::env::args().any(|a| a == "--minimized" || a == "--tray");
-        if !start_minimized {
-            show_popup();
-        }
+        let show_startup = show_popup.clone();
+        Timer::single_shot(Duration::from_millis(10), move || {
+            send_and_update(Request::ResumeControl);
+            apply_display_state();
+            if !start_minimized {
+                show_startup();
+            }
+        });
 
         // Register UI-thread callbacks in thread_local so event-driven OS callbacks
         // (zero idle polling!) can invoke show/toggle cleanly on the Slint event loop.
@@ -1312,10 +1291,8 @@ mod app {
         }
 
         {
-            let show_rc: Rc<dyn Fn()> = show_popup.clone();
-            SHOW_CB.with(|slot| *slot.borrow_mut() = Some(show_rc));
+            SHOW_CB.with(|slot| *slot.borrow_mut() = Some(show_popup.clone()));
 
-            let ui_hover = ui.as_weak();
             let last_hover_refresh: Rc<Cell<Option<Instant>>> = Rc::new(Cell::new(None));
             let hover_rc: Rc<dyn Fn()> = Rc::new(move || {
                 if let Some(prev) = last_hover_refresh.get() {
@@ -1324,13 +1301,10 @@ mod app {
                     }
                 }
                 last_hover_refresh.set(Some(Instant::now()));
-                if let Some(w) = ui_hover.upgrade() {
-                    send_and_update(&w, Request::GetStatus);
-                }
+                send_and_update(Request::GetStatus);
             });
             HOVER_REFRESH_CB.with(|slot| *slot.borrow_mut() = Some(hover_rc));
 
-            let ui_toggle = ui.as_weak();
             let hidden_toggle = hidden_at.clone();
             let hide_toggle = hide_popup.clone();
             let show_toggle = show_popup.clone();
@@ -1342,12 +1316,15 @@ mod app {
                         return;
                     }
                 }
-                if let Some(w) = ui_toggle.upgrade() {
-                    if w.window().is_visible() {
-                        hide_toggle(false);
-                    } else {
-                        show_toggle();
-                    }
+                let is_open = ACTIVE_WINDOW.with(|slot| {
+                    slot.borrow()
+                        .as_ref()
+                        .is_some_and(|w| w.window().is_visible())
+                });
+                if is_open {
+                    hide_toggle(false);
+                } else {
+                    show_toggle();
                 }
             });
             TOGGLE_CB.with(|slot| *slot.borrow_mut() = Some(toggle_rc));
