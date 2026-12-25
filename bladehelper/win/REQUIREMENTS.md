@@ -82,6 +82,7 @@ Power efficiency is a **core design goal** of both `bladehelper-daemon` and `bla
 
 1. **Event-Driven Power & Resume Monitoring (Zero Idle USB Polling)**:
    - Subscribes to Windows `GUID_ACDC_POWER_SOURCE` (`PowerSettingRegisterNotification`) and suspend/resume (`PowerRegisterSuspendResumeNotification`) notifications — zero idle USB polling.
+   - **Zero Traffic or Chatter During Suspend / S0 Modern Standby**: On `PBT_APMSUSPEND`, `bladehelper-daemon` immediately cancels any pending coalesce window, releases its USB HID device handle without sending any EC packets, and enters the same inert standby state used on UI exit — suppressing all AC ↔ Battery notifications (`PBT_POWERSETTINGCHANGE`), USB/EC traffic, and non-lifecycle IPC until wake (`PBT_APMRESUMEAUTOMATIC` / `PBT_APMRESUMESUSPEND`).
    - On daemon startup, resume from sleep/Modern Standby/hibernate, and shutdown, `bladehelper-daemon` ensures Razer Normal device mode (`0x00`, rescuing hardware `Fn` hotkeys if Synapse left the EC in Driver mode `0x03`) and reconciles all configured EC states (dropping stale USB handles across sleep/hibernate).
 2. **Zero Idle UI Wakeups & Non-Blocking Async I/O**:
    - While hidden in the tray, `bladehelper.exe` performs **zero** IPC/USB polling and **zero** timer wakeups (event-driven tray/menu/single-instance callbacks; all hide paths stop `focus_timer` and `poll_timer`).
