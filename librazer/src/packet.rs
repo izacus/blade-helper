@@ -1,5 +1,4 @@
 use crate::error::{RazerError, Result};
-use rand::Rng;
 use serde::{Deserialize, Serialize};
 use serde_big_array::BigArray;
 
@@ -59,7 +58,7 @@ impl Packet {
 
         let mut packet = Packet {
             status: CommandStatus::New as u8,
-            id: rand::thread_rng().gen(),
+            id: rand::random(),
             remaining_packets: 0x0000,
             protocol_type: 0x00,
             data_size: args.len() as u8,
@@ -141,7 +140,8 @@ impl Packet {
 
 impl From<&Packet> for Vec<u8> {
     fn from(packet: &Packet) -> Vec<u8> {
-        bincode::serialize(packet).expect("Packet serialization failed - this is a bug")
+        bincode::serde::encode_to_vec(packet, bincode::config::legacy())
+            .expect("Packet serialization failed - this is a bug")
     }
 }
 
@@ -156,7 +156,8 @@ impl TryFrom<&[u8]> for Packet {
             });
         }
 
-        bincode::deserialize::<Packet>(data)
+        bincode::serde::decode_from_slice::<Packet, _>(data, bincode::config::legacy())
+            .map(|(pkt, _)| pkt)
             .map_err(|e| RazerError::Other(format!("Deserialization failed: {}", e)))
     }
 }

@@ -7,15 +7,15 @@ license = "MIT"
 publish = false
 
 [dependencies]
-clap = { version = "4.5", features = ["derive"] }
+clap = { version = "4.6", features = ["derive"] }
 env_logger = "0.11"
 librazer = { path = "../../librazer" }
 log = "0.4"
 rhelper-core = { path = "../core" }
 
 [target.'cfg(windows)'.dependencies]
-windows-service = "0.7"
-windows-sys = { version = "0.59", features = [
+windows-service = "0.8"
+windows-sys = { version = "0.101", features = [
     "Win32_Foundation",
     "Win32_System_Console",
     "Win32_System_Power",

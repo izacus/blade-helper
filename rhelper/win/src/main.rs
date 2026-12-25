@@ -27,8 +27,9 @@ mod app {
     use std::sync::{mpsc, OnceLock};
     use std::time::{Duration, Instant};
     use tray_icon::{menu::MenuEvent, MouseButton, MouseButtonState, TrayIconEvent};
+    use windows_sys::core::BOOL;
     use windows_sys::Win32::Foundation::{
-        CloseHandle, GetLastError, BOOL, ERROR_ALREADY_EXISTS, HANDLE, HWND, LPARAM, POINT, RECT,
+        CloseHandle, GetLastError, ERROR_ALREADY_EXISTS, HANDLE, HWND, LPARAM, POINT, RECT,
         WAIT_OBJECT_0,
     };
     use windows_sys::Win32::Graphics::Dwm::{
@@ -1072,7 +1073,7 @@ mod app {
         // Event-driven tray context menu handler (zero idle polling!)
         let show_id = tray_ids.show;
         let quit_id = tray_ids.quit;
-        MenuEvent::set_event_handler(Some(move |event: MenuEvent| {
+        MenuEvent::set_event_handler(Some(std::sync::Arc::new(move |event: MenuEvent| {
             if event.id == show_id {
                 let _ = slint::invoke_from_event_loop(|| {
                     SHOW_CB.with(|slot| {
@@ -1090,7 +1091,7 @@ mod app {
                     });
                 });
             }
-        }));
+        })));
 
         // Keep event loop alive even when window is hidden to tray
         slint::run_event_loop_until_quit()?;

@@ -13,9 +13,9 @@ log = "0.4"
 rhelper-core = { path = "../core" }
 
 [target.'cfg(windows)'.dependencies]
-slint = "1.9"
-tray-icon = "0.19"
-windows-sys = { version = "0.59", features = [
+slint = "1.19"
+tray-icon = "0.29"
+windows-sys = { version = "0.101", features = [
     "Win32_Devices_Display",
     "Win32_Foundation",
     "Win32_Graphics_Dwm",
@@ -27,4 +27,4 @@ windows-sys = { version = "0.59", features = [
 ] }
 
 [target.'cfg(windows)'.build-dependencies]
-slint-build = "1.9"
+slint-build = "1.19"
