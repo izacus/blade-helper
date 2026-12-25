@@ -137,6 +137,7 @@ impl DeviceController {
             config,
         };
         ctrl.try_connect();
+        ctrl.reconcile_state("startup");
         ctrl
     }
 
@@ -264,14 +265,14 @@ impl DeviceController {
         self.last_power_source = Some(current);
     }
 
-    /// Reconnects to the USB HID device and restores configured EC states (performance mode
-    /// and lid logo) after waking from sleep, Modern Standby, or hibernate.
-    pub fn handle_system_resume(&mut self) {
-        info!("System resumed from sleep/hibernate; reconnecting and restoring EC state");
-        // Drop potentially stale USB HID handle across sleep/hibernate
-        self.device = None;
+    /// Reconciles all daemon-managed EC states (performance mode for the current power
+    /// source and lid logo state) on startup or after waking from sleep/hibernate.
+    pub fn reconcile_state(&mut self, reason: &str) {
         if !self.try_connect() {
-            warn!("Razer laptop not ready yet after resume");
+            debug!(
+                "Skipping {} state reconciliation: no Razer device connected",
+                reason
+            );
             return;
         }
         let dev = match self.device.as_ref() {
@@ -281,7 +282,7 @@ impl DeviceController {
         let current = match command::get_power_source(dev) {
             Ok(p) => p,
             Err(e) => {
-                warn!("Failed to read power source after resume: {}", e);
+                warn!("Failed to read power source during {}: {}", reason, e);
                 self.device = None;
                 return;
             }
@@ -289,13 +290,13 @@ impl DeviceController {
 
         if let Some(target_mode) = target_mode_for_resume(current, &self.config) {
             info!(
-                "Restoring perf mode {:?} after resume (power_source={:?})",
-                target_mode, current
+                "Reconciling perf mode {:?} on {} (power_source={:?})",
+                target_mode, reason, current
             );
             if let Err(e) = command::set_perf_mode(dev, target_mode) {
                 warn!(
-                    "Failed to restore perf mode {:?} after resume: {}",
-                    target_mode, e
+                    "Failed to reconcile perf mode {:?} on {}: {}",
+                    target_mode, reason, e
                 );
             }
         }
@@ -305,22 +306,34 @@ impl DeviceController {
             if let Some(action) = lid_logo_action_for_resume(current, current_logo, &self.config) {
                 if let Some(mode) = action.set_mode {
                     info!(
-                        "Restoring lid logo {:?} after resume (power_source={:?})",
-                        mode, current
+                        "Reconciling lid logo {:?} on {} (power_source={:?})",
+                        mode, reason, current
                     );
                     if let Err(e) = command::set_logo_mode(dev, mode) {
-                        warn!("Failed to restore lid logo {:?} after resume: {}", mode, e);
+                        warn!(
+                            "Failed to reconcile lid logo {:?} on {}: {}",
+                            mode, reason, e
+                        );
                     }
                 }
                 if self.config.saved_lid_logo_mode != action.next_saved_mode {
                     self.config.saved_lid_logo_mode = action.next_saved_mode;
                     if let Err(e) = self.config.save() {
-                        warn!("Failed to persist saved lid logo mode after resume: {}", e);
+                        warn!("Failed to persist saved lid logo mode on {}: {}", reason, e);
                     }
                 }
             }
         }
         self.last_power_source = Some(current);
+    }
+
+    /// Reconnects to the USB HID device and restores configured EC states (performance mode
+    /// and lid logo) after waking from sleep, Modern Standby, or hibernate.
+    pub fn handle_system_resume(&mut self) {
+        info!("System resumed from sleep/hibernate; reconnecting and restoring EC state");
+        // Drop potentially stale USB HID handle across sleep/hibernate
+        self.device = None;
+        self.reconcile_state("resume");
     }
 
     /// Reads a full [`DeviceSnapshot`] from the EC.
