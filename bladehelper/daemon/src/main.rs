@@ -70,13 +70,13 @@ fn main() {
                     error!("Failed to install Windows service: {}", e);
                     std::process::exit(1);
                 }
+                return;
             }
             #[cfg(not(windows))]
             {
                 error!("Windows service installation is only supported on Windows");
                 std::process::exit(1);
             }
-            return;
         }
         Some(DaemonCommand::UninstallService) => {
             #[cfg(windows)]
@@ -85,13 +85,13 @@ fn main() {
                     error!("Failed to uninstall Windows service: {}", e);
                     std::process::exit(1);
                 }
+                return;
             }
             #[cfg(not(windows))]
             {
                 error!("Windows service uninstallation is only supported on Windows");
                 std::process::exit(1);
             }
-            return;
         }
         None => {}
     }

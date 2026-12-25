@@ -232,7 +232,7 @@ fn compat_default_config_filename_is_stable() {
 
 #[test]
 fn compat_msi_installer_preserves_upgrade_code_and_user_data_dir() {
-    let wxs_path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../win/installer/BladeHelper.wxs");
+    let wxs_path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../win/installer/bladehelper.wxs");
     let wxs = std::fs::read_to_string(&wxs_path)
         .unwrap_or_else(|e| panic!("failed to read {}: {e}", wxs_path.display()));
 

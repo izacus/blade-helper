@@ -1,9 +1,14 @@
+#[cfg(windows)]
+use bladehelper_daemon::power_monitor::PowerMonitor;
 use bladehelper_daemon::power_monitor::{
-    classify_power_event, PowerEventKind, PowerMonitor, PBT_APMRESUMEAUTOMATIC,
-    PBT_APMRESUMESUSPEND, PBT_APMSUSPEND, PBT_POWERSETTINGCHANGE,
+    classify_power_event, PowerEventKind, PBT_APMRESUMEAUTOMATIC, PBT_APMRESUMESUSPEND,
+    PBT_APMSUSPEND, PBT_POWERSETTINGCHANGE,
 };
+#[cfg(windows)]
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+#[cfg(windows)]
 use std::sync::Arc;
+#[cfg(windows)]
 use std::time::Duration;
 
 #[test]

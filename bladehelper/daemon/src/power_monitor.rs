@@ -1,3 +1,4 @@
+#[cfg(windows)]
 use log::{debug, info, warn};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
@@ -33,6 +34,7 @@ pub fn classify_power_event(event_type: u32) -> Option<PowerEventKind> {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum MonitorSignal {
+    #[cfg_attr(not(windows), allow(dead_code))]
     Event(PowerEventKind),
     Shutdown,
 }

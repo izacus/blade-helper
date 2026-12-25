@@ -11,12 +11,12 @@ name = "bladehelper"
 path = "src/main.rs"
 
 [dependencies]
-env_logger = "0.11"
 librazer = { path = "../../librazer" }
 log = "0.4"
 bladehelper-core = { path = "../core" }
 
 [target.'cfg(windows)'.dependencies]
+env_logger = "0.11"
 slint = "1.19"
 tray-icon = "0.29"
 windows-sys = { version = "0.101", features = [
