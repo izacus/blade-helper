@@ -36,6 +36,21 @@ impl Descriptor {
 
 pub const SUPPORTED: &[Descriptor] = &[
     Descriptor {
+        model_number_prefix: "RZ09-03017",
+        name: "Razer Blade 15\" (2019)",
+        pid: 0x0245,
+        features: &[
+            feature::FAN,
+            feature::KBDBACKLIGHT,
+            feature::LIGHTSALWAYSON,
+            feature::PERF,
+        ],
+        fan_rpm_range: (2000, 5000),
+        perf_modes: &[PerfMode::Silent, PerfMode::Balanced, PerfMode::Custom],
+        exit_perf_mode_ac: PerfMode::Balanced,
+        exit_perf_mode_battery: PerfMode::Balanced,
+    },
+    Descriptor {
         model_number_prefix: "RZ09-0427",
         name: "Razer Blade 14\" (2022)",
         pid: 0x028c,
@@ -118,6 +133,23 @@ pub const SUPPORTED: &[Descriptor] = &[
         exit_perf_mode_battery: PerfMode::Balanced,
     },
     Descriptor {
+        model_number_prefix: "RZ09-0485",
+        name: "Razer Blade 15\" (2023)",
+        pid: 0x029e,
+        features: &[
+            feature::BATTERYCARE,
+            feature::FAN,
+            feature::KBDBACKLIGHT,
+            feature::LIDLOGO,
+            feature::LIGHTSALWAYSON,
+            feature::PERF,
+        ],
+        fan_rpm_range: (2000, 5000),
+        perf_modes: &[PerfMode::Silent, PerfMode::Balanced, PerfMode::Custom],
+        exit_perf_mode_ac: PerfMode::Balanced,
+        exit_perf_mode_battery: PerfMode::Balanced,
+    },
+    Descriptor {
         model_number_prefix: "RZ09-0483",
         name: "Razer Blade 16\" (2023)",
         pid: 0x029f,
@@ -130,6 +162,73 @@ pub const SUPPORTED: &[Descriptor] = &[
             feature::PERF,
         ],
         fan_rpm_range: (2000, 5000),
+        perf_modes: &[PerfMode::Silent, PerfMode::Balanced, PerfMode::Custom],
+        exit_perf_mode_ac: PerfMode::Balanced,
+        exit_perf_mode_battery: PerfMode::Balanced,
+    },
+    Descriptor {
+        model_number_prefix: "RZ09-0484",
+        name: "Razer Blade 18\" (2023)",
+        pid: 0x02a0,
+        features: &[
+            feature::BATTERYCARE,
+            feature::FAN,
+            feature::KBDBACKLIGHT,
+            feature::LIDLOGO,
+            feature::LIGHTSALWAYSON,
+            feature::PERF,
+        ],
+        fan_rpm_range: (2200, 5000),
+        perf_modes: &[PerfMode::Silent, PerfMode::Balanced, PerfMode::Custom],
+        exit_perf_mode_ac: PerfMode::Balanced,
+        exit_perf_mode_battery: PerfMode::Balanced,
+    },
+    Descriptor {
+        model_number_prefix: "RZ09-0508",
+        name: "Razer Blade 14\" (2024)",
+        pid: 0x02b6,
+        features: &[
+            feature::BATTERYCARE,
+            feature::FAN,
+            feature::KBDBACKLIGHT,
+            feature::LIGHTSALWAYSON,
+            feature::PERF,
+        ],
+        fan_rpm_range: (2000, 5000),
+        perf_modes: &[PerfMode::Silent, PerfMode::Balanced, PerfMode::Custom],
+        exit_perf_mode_ac: PerfMode::Balanced,
+        exit_perf_mode_battery: PerfMode::Balanced,
+    },
+    Descriptor {
+        model_number_prefix: "RZ09-0510",
+        name: "Razer Blade 16\" (2024)",
+        pid: 0x02b7,
+        features: &[
+            feature::BATTERYCARE,
+            feature::FAN,
+            feature::KBDBACKLIGHT,
+            feature::LIDLOGO,
+            feature::LIGHTSALWAYSON,
+            feature::PERF,
+        ],
+        fan_rpm_range: (2200, 5000),
+        perf_modes: &[PerfMode::Silent, PerfMode::Balanced, PerfMode::Custom],
+        exit_perf_mode_ac: PerfMode::Balanced,
+        exit_perf_mode_battery: PerfMode::Balanced,
+    },
+    Descriptor {
+        model_number_prefix: "RZ09-0509",
+        name: "Razer Blade 18\" (2024)",
+        pid: 0x02b8,
+        features: &[
+            feature::BATTERYCARE,
+            feature::FAN,
+            feature::KBDBACKLIGHT,
+            feature::LIDLOGO,
+            feature::LIGHTSALWAYSON,
+            feature::PERF,
+        ],
+        fan_rpm_range: (2200, 5000),
         perf_modes: &[PerfMode::Silent, PerfMode::Balanced, PerfMode::Custom],
         exit_perf_mode_ac: PerfMode::Balanced,
         exit_perf_mode_battery: PerfMode::Balanced,
@@ -163,6 +262,52 @@ pub const SUPPORTED: &[Descriptor] = &[
         model_number_prefix: "RZ09-0528",
         name: "Razer Blade 16\" (2025)",
         pid: 0x02c6,
+        features: &[
+            feature::BATTERYCARE,
+            feature::FAN,
+            feature::KBDBACKLIGHT,
+            feature::LIDLOGO,
+            feature::PERF,
+        ],
+        fan_rpm_range: (2000, 5700),
+        perf_modes: &[
+            PerfMode::Silent,
+            PerfMode::Balanced,
+            PerfMode::Performance,
+            PerfMode::Custom,
+            PerfMode::BatterySaver,
+            PerfMode::BatteryBalanced,
+        ],
+        exit_perf_mode_ac: PerfMode::Performance,
+        exit_perf_mode_battery: PerfMode::BatteryBalanced,
+    },
+    Descriptor {
+        model_number_prefix: "RZ09-0529",
+        name: "Razer Blade 18\" (2025)",
+        pid: 0x02c7,
+        features: &[
+            feature::BATTERYCARE,
+            feature::FAN,
+            feature::KBDBACKLIGHT,
+            feature::LIDLOGO,
+            feature::PERF,
+        ],
+        fan_rpm_range: (2000, 5700),
+        perf_modes: &[
+            PerfMode::Silent,
+            PerfMode::Balanced,
+            PerfMode::Performance,
+            PerfMode::Custom,
+            PerfMode::BatterySaver,
+            PerfMode::BatteryBalanced,
+        ],
+        exit_perf_mode_ac: PerfMode::Performance,
+        exit_perf_mode_battery: PerfMode::BatteryBalanced,
+    },
+    Descriptor {
+        model_number_prefix: "RZ09-0581",
+        name: "Razer Blade 16\" (2026)",
+        pid: 0x02e0,
         features: &[
             feature::BATTERYCARE,
             feature::FAN,
@@ -216,10 +361,19 @@ mod tests {
         assert_eq!(blade14_2023.exit_perf_mode(false), PerfMode::Balanced);
         assert_eq!(blade14_2023.exit_perf_mode(true), PerfMode::Balanced);
 
-        // Every supported descriptor's exit modes must be in its supported perf_modes
+        // Every supported descriptor's exit modes must be in its supported perf_modes,
+        // and PIDs & model prefixes must be unique.
+        let mut pids = std::collections::HashSet::new();
+        let mut prefixes = std::collections::HashSet::new();
         for desc in SUPPORTED {
             assert!(desc.supports_perf_mode(desc.exit_perf_mode_ac));
             assert!(desc.supports_perf_mode(desc.exit_perf_mode_battery));
+            assert!(pids.insert(desc.pid), "Duplicate PID: 0x{:04x}", desc.pid);
+            assert!(
+                prefixes.insert(desc.model_number_prefix),
+                "Duplicate model prefix: {}",
+                desc.model_number_prefix
+            );
         }
     }
 }

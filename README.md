@@ -12,13 +12,21 @@ A cross-platform Rust toolkit and Synapse replacement for Razer Blade laptops, b
 
 | Model | Model Number | Features |
 |-------|--------------|----------|
+| Razer Blade 15" (2019) | RZ09-03017 | Performance, Fan, Keyboard, Lights Always On |
 | Razer Blade 14" (2022) | RZ09-0427 | Performance, Fan, Keyboard, Logo, Battery Care, Lights Always On |
 | Razer Blade 15" (2022) | RZ09-0421 | Performance, Fan, Keyboard, Logo, Battery Care, Lights Always On |
 | Razer Blade 17" (2022) | RZ09-0423 | Performance, Fan, Keyboard, Logo, Battery Care, Lights Always On |
 | Razer Blade 14" (2023) | RZ09-0482 | Performance, Fan, Keyboard, Battery Care, Lights Always On |
+| Razer Blade 15" (2023) | RZ09-0485 | Performance, Fan, Keyboard, Logo, Battery Care, Lights Always On |
 | Razer Blade 16" (2023) | RZ09-0483 | Performance, Fan, Keyboard, Logo, Battery Care, Lights Always On |
+| Razer Blade 18" (2023) | RZ09-0484 | Performance, Fan, Keyboard, Logo, Battery Care, Lights Always On |
+| Razer Blade 14" (2024) | RZ09-0508 | Performance, Fan, Keyboard, Battery Care, Lights Always On |
+| Razer Blade 16" (2024) | RZ09-0510 | Performance, Fan, Keyboard, Logo, Battery Care, Lights Always On |
+| Razer Blade 18" (2024) | RZ09-0509 | Performance, Fan, Keyboard, Logo, Battery Care, Lights Always On |
 | Razer Blade 14" (2025) | RZ09-0530 | Performance, Fan, Keyboard, Keyboard RGB, Fn Key Row, Logo, Battery Care, Charger |
 | Razer Blade 16" (2025) | RZ09-0528 | Performance, Fan, Keyboard, Logo, Battery Care |
+| Razer Blade 18" (2025) | RZ09-0529 | Performance, Fan, Keyboard, Logo, Battery Care |
+| Razer Blade 16" (2026) | RZ09-0581 | Performance, Fan, Keyboard, Logo, Battery Care |
 
 Don't see your laptop? See [Adding Support for Your Laptop](#adding-support-for-your-laptop).
 
