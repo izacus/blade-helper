@@ -9,7 +9,7 @@
 1. **System Tray Presence**:
    - Displays a custom Razer-inspired neon-green emblem (distinct non-trademarked interlocking cyber-blade design) in the Windows system tray.
    - **Left-click** on the tray icon opens/toggles the popup window (never opens the context menu).
-   - **Right-click** on the tray icon opens the context menu (`Show RHelper`, quick performance mode switches, `Exit`).
+   - **Right-click** on the tray icon opens the context menu (`Show RHelper`, `Exit`).
 2. **Exit Behavior**:
    - Closing the popup (`×`, `Escape`, or clicking outside) **hides** the window to the tray without exiting.
    - Choosing **Exit** from the tray menu asks `rhelper-daemon` (`RestoreExitMode`) to switch the laptop EC to the device `Descriptor`'s configured exit mode for the current power source (e.g., **Performance** on AC / **Battery Balanced** on battery for Blade 14 2025, matching Razer Synapse), and terminates `rhelper-win`.

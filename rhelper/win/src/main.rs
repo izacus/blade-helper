@@ -671,34 +671,6 @@ mod app {
                     Timer::single_shot(Duration::from_millis(30), position_and_focus_window);
                     shown_tray.set(Some(Instant::now()));
                     focused_tray.set(false);
-                } else if event.id == tray_ids.perf_balanced {
-                    send_and_update(
-                        &w,
-                        Request::SetPerfMode {
-                            mode: PerfMode::Balanced,
-                        },
-                    );
-                } else if event.id == tray_ids.perf_performance {
-                    send_and_update(
-                        &w,
-                        Request::SetPerfMode {
-                            mode: PerfMode::Performance,
-                        },
-                    );
-                } else if event.id == tray_ids.perf_silent {
-                    send_and_update(
-                        &w,
-                        Request::SetPerfMode {
-                            mode: PerfMode::Silent,
-                        },
-                    );
-                } else if event.id == tray_ids.perf_battery_saver {
-                    send_and_update(
-                        &w,
-                        Request::SetPerfMode {
-                            mode: PerfMode::BatterySaver,
-                        },
-                    );
                 } else if event.id == tray_ids.quit {
                     // Restore the device descriptor's exit mode for the current power source
                     let _ = ipc::send_default_request(&Request::RestoreExitMode);

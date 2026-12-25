@@ -7,10 +7,6 @@ use tray_icon::{
 #[cfg(windows)]
 pub struct TrayIds {
     pub show: MenuId,
-    pub perf_balanced: MenuId,
-    pub perf_performance: MenuId,
-    pub perf_silent: MenuId,
-    pub perf_battery_saver: MenuId,
     pub quit: MenuId,
 }
 
@@ -26,28 +22,15 @@ fn build_tray_icon_rgba() -> Icon {
 #[cfg(windows)]
 pub fn create_tray() -> Result<(TrayIcon, TrayIds), Box<dyn std::error::Error>> {
     let show_item = MenuItem::new("Show RHelper", true, None);
-    let balanced_item = MenuItem::new("Mode: Balanced", true, None);
-    let perf_item = MenuItem::new("Mode: Performance", true, None);
-    let silent_item = MenuItem::new("Mode: Silent", true, None);
-    let battery_item = MenuItem::new("Mode: Battery Saver", true, None);
     let quit_item = MenuItem::new("Exit", true, None);
 
     let ids = TrayIds {
         show: show_item.id().clone(),
-        perf_balanced: balanced_item.id().clone(),
-        perf_performance: perf_item.id().clone(),
-        perf_silent: silent_item.id().clone(),
-        perf_battery_saver: battery_item.id().clone(),
         quit: quit_item.id().clone(),
     };
 
     let menu = Menu::new();
     menu.append(&show_item)?;
-    menu.append(&PredefinedMenuItem::separator())?;
-    menu.append(&balanced_item)?;
-    menu.append(&perf_item)?;
-    menu.append(&silent_item)?;
-    menu.append(&battery_item)?;
     menu.append(&PredefinedMenuItem::separator())?;
     menu.append(&quit_item)?;
 
