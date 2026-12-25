@@ -3,7 +3,7 @@ use crate::descriptor::{Descriptor, SUPPORTED};
 use crate::error::{RazerError, Result};
 use crate::feature;
 use crate::packet::Packet;
-use crate::types::FanZone;
+use crate::types::{FanZone, PerfMode};
 
 use log::{debug, trace, warn};
 #[cfg(target_os = "linux")]
@@ -277,6 +277,14 @@ impl Device {
             pid,
             features: &[],
             fan_rpm_range: (2000, 5000),
+            perf_modes: &[
+                PerfMode::Silent,
+                PerfMode::Balanced,
+                PerfMode::Performance,
+                PerfMode::Custom,
+                PerfMode::BatterySaver,
+                PerfMode::BatteryBalanced,
+            ],
         }
     }
 
