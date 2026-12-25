@@ -13,7 +13,7 @@ global Theme {
     out property <color> tile-disabled: dark ? #202020 : #f0f0f0;
     out property <color> border: dark ? #3a3a3a : #d5d9df;
     out property <color> border-default: dark ? #6a6a6a : #9aa0a6;
-    out property <color> focus-ring: dark ? #60cdff : #0067c0;
+    out property <color> focus-ring: Palette.accent-background;
 
     // Typography
     out property <color> fg: dark ? #f3f3f3 : #1a1a1a;
@@ -21,15 +21,15 @@ global Theme {
     out property <color> fg-subtle: dark ? #8e8e8e : #6c737d;
     out property <color> fg-disabled: dark ? #5c5c5c : #a5abb3;
 
-    // Semantic accents
+    // Semantic & system accents (UI highlights follow Windows accent color)
     out property <color> accent-green: dark ? #44d62c : #1a8a1a;
-    out property <color> accent-blue: dark ? #4cc2ff : #0067c0;
+    out property <color> accent-blue: Palette.accent-background;
     out property <color> accent-red: dark ? #ff5c5c : #c42b1c;
     out property <color> accent-amber: dark ? #f5b041 : #c67d00;
 
     // Subtle active tile background tints
     out property <color> tint-green: dark ? #1e331b : #e6f6e6;
-    out property <color> tint-blue: dark ? #192d3b : #e5f1fb;
+    out property <color> tint-blue: Palette.accent-background.transparentize(dark ? 0.80 : 0.86);
     out property <color> tint-red: dark ? #381e1e : #fdecea;
     out property <color> tint-amber: dark ? #362a19 : #fef4e5;
 

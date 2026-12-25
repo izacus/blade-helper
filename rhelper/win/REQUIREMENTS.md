@@ -32,8 +32,8 @@
    - Elevated rounded section cards with inline monochrome vector SVG icons (`Path`) in section headers and mode tiles.
    - Active mode tiles are highlighted with a 2px semantic accent border, colored icon, and subtle tinted fill (green for Silent / Battery Saver, blue for Balanced / Battery Balanced, red for Performance, amber for Custom).
    - Live telemetry (power source, slider percentages/RPM) updates smoothly without layout jitter.
-2. **Automatic Windows Light / Dark Mode**:
-   - Follows the Windows system theme (`Palette.color-scheme == ColorScheme.dark`) automatically in real time — never hardcoded to dark mode.
+2. **Automatic Windows Light / Dark Mode & Accent Color**:
+   - Follows the Windows system theme (`Palette.color-scheme == ColorScheme.dark`) and Windows system accent color (`Palette.accent-background`) automatically in real time for UI highlights, focus rings, sliders, and active controls — never hardcoded to dark mode or a single highlight color.
 
 ## Keyboard Navigation & Accessibility
 
