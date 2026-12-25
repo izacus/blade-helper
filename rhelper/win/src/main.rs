@@ -21,6 +21,9 @@ mod app {
     use rhelper_win::display::{
         query_internal_display, set_internal_drr, set_internal_refresh_rate, InternalDisplayState,
     };
+    use rhelper_win::window_layout::{
+        compute_flyout_position, compute_logical_bounds, PhysicalRect,
+    };
     use slint::{CloseRequestResponse, ComponentHandle, SharedString, Timer, TimerMode, Weak};
     use std::cell::{Cell, RefCell};
     use std::rc::Rc;
@@ -36,12 +39,14 @@ mod app {
         DwmSetWindowAttribute, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND,
     };
     use windows_sys::Win32::Graphics::Gdi::{
-        GetMonitorInfoW, MonitorFromPoint, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST,
+        GetMonitorInfoW, MonitorFromPoint, MonitorFromWindow, HMONITOR, MONITORINFO,
+        MONITOR_DEFAULTTONEAREST,
     };
     use windows_sys::Win32::System::Threading::{
         CreateEventW, CreateMutexW, GetCurrentProcessId, OpenEventW, SetEvent, WaitForSingleObject,
         EVENT_MODIFY_STATE, INFINITE,
     };
+    use windows_sys::Win32::UI::HiDpi::{GetDpiForMonitor, GetDpiForWindow, MDT_EFFECTIVE_DPI};
     use windows_sys::Win32::UI::Shell::ShellExecuteW;
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         AllowSetForegroundWindow, EnumWindows, GetCursorPos, GetForegroundWindow, GetWindowLongW,
@@ -135,33 +140,56 @@ mod app {
         }
     }
 
-    /// Returns the work area (`rcWork`) of the monitor currently containing the cursor
-    /// (falling back to the primary monitor's work area).
-    fn cursor_monitor_work_area() -> Option<RECT> {
+    /// Returns the work area (`rcWork`, physical px) and effective DPI for `hmon`.
+    fn monitor_work_area_and_dpi(hmon: HMONITOR) -> Option<(PhysicalRect, u32)> {
+        if hmon.is_null() {
+            return None;
+        }
+        unsafe {
+            let mut info = MONITORINFO {
+                cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+                rcMonitor: RECT {
+                    left: 0,
+                    top: 0,
+                    right: 0,
+                    bottom: 0,
+                },
+                rcWork: RECT {
+                    left: 0,
+                    top: 0,
+                    right: 0,
+                    bottom: 0,
+                },
+                dwFlags: 0,
+            };
+            if GetMonitorInfoW(hmon, &mut info) == 0 {
+                return None;
+            }
+            let mut dpi_x: u32 = 96;
+            let mut dpi_y: u32 = 96;
+            let hr = GetDpiForMonitor(hmon, MDT_EFFECTIVE_DPI, &mut dpi_x, &mut dpi_y);
+            let dpi = if hr == 0 && dpi_x > 0 { dpi_x } else { 96 };
+            Some((
+                PhysicalRect {
+                    left: info.rcWork.left,
+                    top: info.rcWork.top,
+                    right: info.rcWork.right,
+                    bottom: info.rcWork.bottom,
+                },
+                dpi,
+            ))
+        }
+    }
+
+    /// Returns the work area and effective DPI of the monitor currently containing the cursor
+    /// (falling back to the primary monitor's work area at 96 DPI).
+    fn cursor_monitor_metrics() -> Option<(PhysicalRect, u32)> {
         unsafe {
             let mut pt = POINT { x: 0, y: 0 };
             if GetCursorPos(&mut pt) != 0 {
                 let hmon = MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST);
-                if !hmon.is_null() {
-                    let mut info = MONITORINFO {
-                        cbSize: std::mem::size_of::<MONITORINFO>() as u32,
-                        rcMonitor: RECT {
-                            left: 0,
-                            top: 0,
-                            right: 0,
-                            bottom: 0,
-                        },
-                        rcWork: RECT {
-                            left: 0,
-                            top: 0,
-                            right: 0,
-                            bottom: 0,
-                        },
-                        dwFlags: 0,
-                    };
-                    if GetMonitorInfoW(hmon, &mut info) != 0 {
-                        return Some(info.rcWork);
-                    }
+                if let Some(m) = monitor_work_area_and_dpi(hmon) {
+                    return Some(m);
                 }
             }
             let mut work_area = RECT {
@@ -173,10 +201,43 @@ mod app {
             if SystemParametersInfoW(SPI_GETWORKAREA, 0, (&mut work_area as *mut RECT).cast(), 0)
                 != 0
             {
-                Some(work_area)
+                Some((
+                    PhysicalRect {
+                        left: work_area.left,
+                        top: work_area.top,
+                        right: work_area.right,
+                        bottom: work_area.bottom,
+                    },
+                    96,
+                ))
             } else {
                 None
             }
+        }
+    }
+
+    /// Returns the work area and effective DPI for the monitor containing `hwnd`.
+    fn window_monitor_metrics(hwnd: HWND) -> Option<(PhysicalRect, u32)> {
+        if hwnd.is_null() {
+            return None;
+        }
+        let hmon = unsafe { MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST) };
+        monitor_work_area_and_dpi(hmon)
+    }
+
+    /// Updates `MainWindow`'s max logical width/height so the flyout never overflows the target
+    /// monitor's work area at any DPI scaling factor (100%–300%).
+    fn apply_monitor_bounds(ui: &MainWindow, use_cursor_monitor: bool) {
+        let metrics = if use_cursor_monitor {
+            cursor_monitor_metrics()
+        } else {
+            let hwnd = find_own_rhelper_hwnd();
+            window_monitor_metrics(hwnd).or_else(cursor_monitor_metrics)
+        };
+        if let Some((work_area, dpi)) = metrics {
+            let bounds = compute_logical_bounds(work_area, dpi);
+            ui.set_max_window_width(bounds.max_width);
+            ui.set_max_window_height(bounds.max_height);
         }
     }
 
@@ -240,39 +301,9 @@ mod app {
         }
     }
 
-    /// Returns the work area (`rcWork`) for the monitor containing `hwnd`.
-    fn window_monitor_work_area(hwnd: HWND) -> Option<RECT> {
-        unsafe {
-            let hmon = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
-            if hmon.is_null() {
-                return None;
-            }
-            let mut info = MONITORINFO {
-                cbSize: std::mem::size_of::<MONITORINFO>() as u32,
-                rcMonitor: RECT {
-                    left: 0,
-                    top: 0,
-                    right: 0,
-                    bottom: 0,
-                },
-                rcWork: RECT {
-                    left: 0,
-                    top: 0,
-                    right: 0,
-                    bottom: 0,
-                },
-                dwFlags: 0,
-            };
-            if GetMonitorInfoW(hmon, &mut info) != 0 {
-                Some(info.rcWork)
-            } else {
-                None
-            }
-        }
-    }
-
     /// Positions the popup near the bottom-right corner of the target monitor (cursor monitor
-    /// on open, or current window monitor on dynamic height resize), clamped strictly inside `rcWork`.
+    /// on open, or current window monitor on dynamic height resize), clamped strictly inside `rcWork`
+    /// with DPI-scaled margins and cross-monitor mixed-DPI projection.
     fn position_and_focus_window(use_cursor_monitor: bool, focus: bool) {
         let hwnd = find_own_rhelper_hwnd();
         if hwnd.is_null() {
@@ -286,22 +317,18 @@ mod app {
                 right: 0,
                 bottom: 0,
             };
-            let work_area = if use_cursor_monitor {
-                cursor_monitor_work_area()
+            let metrics = if use_cursor_monitor {
+                cursor_monitor_metrics()
             } else {
-                window_monitor_work_area(hwnd).or_else(cursor_monitor_work_area)
+                window_monitor_metrics(hwnd).or_else(cursor_monitor_metrics)
             };
-            if let Some(work_area) = work_area {
+            if let Some((work_area, target_dpi)) = metrics {
                 if GetWindowRect(hwnd, &mut win_rect) != 0 {
-                    let win_w = (win_rect.right - win_rect.left).max(100);
-                    let win_h = (win_rect.bottom - win_rect.top).max(100);
-                    let margin = 12;
-                    let x = (work_area.right - win_w - margin).clamp(
-                        work_area.left,
-                        (work_area.right - win_w).max(work_area.left),
-                    );
-                    let y = (work_area.bottom - win_h - margin)
-                        .clamp(work_area.top, (work_area.bottom - win_h).max(work_area.top));
+                    let win_w = win_rect.right - win_rect.left;
+                    let win_h = win_rect.bottom - win_rect.top;
+                    let current_dpi = GetDpiForWindow(hwnd);
+                    let (x, y) =
+                        compute_flyout_position(work_area, win_w, win_h, current_dpi, target_dpi);
                     SetWindowPos(
                         hwnd,
                         std::ptr::null_mut(),
@@ -530,6 +557,7 @@ mod app {
                                         let bat = bat.unwrap_or_default();
                                         apply_snapshot(&w, &snapshot, &bat);
                                         if w.window().is_visible() {
+                                            apply_monitor_bounds(&w, false);
                                             Timer::single_shot(Duration::from_millis(20), || {
                                                 position_and_focus_window(false, false);
                                             });
@@ -573,6 +601,7 @@ mod app {
                                 if let Some(w) = ui.upgrade() {
                                     apply_display_state_value(&w, &disp);
                                     if w.window().is_visible() {
+                                        apply_monitor_bounds(&w, false);
                                         Timer::single_shot(Duration::from_millis(20), || {
                                             position_and_focus_window(false, false);
                                         });
@@ -957,6 +986,7 @@ mod app {
             let hide_for_focus = hide_popup.clone();
             Rc::new(move || {
                 let Some(w) = ui_weak.upgrade() else { return };
+                apply_monitor_bounds(&w, true);
                 send_and_update(&w, Request::GetStatus);
                 apply_display_state(&w);
                 if let Err(e) = w.show() {
@@ -965,7 +995,11 @@ mod app {
                 }
                 w.invoke_focus_root();
                 position_and_focus_window(true, true);
-                Timer::single_shot(Duration::from_millis(30), || {
+                let ui_settle = ui_weak.clone();
+                Timer::single_shot(Duration::from_millis(30), move || {
+                    if let Some(w2) = ui_settle.upgrade() {
+                        apply_monitor_bounds(&w2, false);
+                    }
                     position_and_focus_window(false, true);
                 });
                 shown.set(Some(Instant::now()));

@@ -1,4 +1,4 @@
-import { CheckBox, Palette, Slider } from "std-widgets.slint";
+import { CheckBox, Palette, ScrollView, Slider } from "std-widgets.slint";
 
 global Theme {
     out property <bool> dark: Palette.color-scheme == ColorScheme.dark;
@@ -455,8 +455,10 @@ export component MainWindow inherits Window {
     no-frame: true;
     always-on-top: true;
     background: Theme.bg;
-    width: 436px;
-    height: content.preferred-height;
+    in property <length> max-window-width: 436px;
+    in property <length> max-window-height: 2000px;
+    width: Math.min(436px, root.max-window-width);
+    height: Math.min(header.preferred-height + cards.preferred-height + 33px, root.max-window-height);
 
     // Connection & device metadata
     in property <bool> connected: false;
@@ -567,8 +569,8 @@ export component MainWindow inherits Window {
                 padding: 12px;
                 spacing: 9px;
 
-                // Frameless G-Helper-style title bar (no min/max, only close X)
-                HorizontalLayout {
+                // Frameless G-Helper-style title bar (pinned at top when scrolling at high DPI)
+                header := HorizontalLayout {
                     alignment: space-between;
                     spacing: 8px;
                     padding-left: 2px;
@@ -644,6 +646,17 @@ export component MainWindow inherits Window {
                         }
                     }
                 }
+
+                // Scrollable card list (shrinks tightly when it fits; scrolls cleanly at high DPI)
+                ScrollView {
+                    vertical-stretch: 1;
+                    horizontal-scrollbar-policy: ScrollBarPolicy.always-off;
+                    content-width: self.visible-width;
+                    content-height: cards.preferred-height;
+
+                    cards := VerticalLayout {
+                        width: parent.visible-width;
+                        spacing: 9px;
 
                 // ─── Disconnected / Offline State ──────────────────────────
                 if !root.connected: SectionCard {
@@ -1261,6 +1274,8 @@ export component MainWindow inherits Window {
                     font-size: 11px;
                     color: Theme.error-fg;
                     wrap: word-wrap;
+                }
+                    }
                 }
             }
         }
