@@ -155,11 +155,35 @@ pub(crate) fn run_daemon_loop(shutdown: Arc<AtomicBool>) {
         }
     };
 
+    #[cfg(windows)]
+    let daemon_exe = std::env::current_exe().ok();
+
     while !shutdown.load(Ordering::Relaxed) {
         match listener.accept() {
             Ok(stream) => {
                 if shutdown.load(Ordering::Relaxed) {
                     break;
+                }
+                #[cfg(windows)]
+                if let Some(ref daemon_path) = daemon_exe {
+                    match ipc::peer_executable_path(&stream) {
+                        Ok(client_path)
+                            if ipc::is_authorized_client_exe(daemon_path, &client_path) => {}
+                        Ok(client_path) => {
+                            warn!(
+                                "Rejected unauthorized IPC client: {}",
+                                client_path.display()
+                            );
+                            continue;
+                        }
+                        Err(e) => {
+                            warn!(
+                                "Rejected IPC client (could not identify peer process): {}",
+                                e
+                            );
+                            continue;
+                        }
+                    }
                 }
                 let ctrl = controller.clone();
                 if let Err(e) = ipc::handle_connection(stream, |req| match ctrl.lock() {

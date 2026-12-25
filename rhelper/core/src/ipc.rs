@@ -3,6 +3,9 @@ use interprocess::local_socket::{
     prelude::*, GenericFilePath, GenericNamespaced, ListenerOptions, Name, Stream,
 };
 use std::io::{BufRead, BufReader, Write};
+use std::path::Path;
+#[cfg(windows)]
+use std::path::PathBuf;
 use thiserror::Error;
 
 /// Default IPC endpoint name (`\\.\pipe\rhelper-daemon` on Windows, `@rhelper-daemon.sock` / `/tmp/rhelper-daemon.sock` on Linux).
@@ -65,12 +68,13 @@ impl IpcListener {
     }
 }
 
-/// Windows SDDL for the daemon named pipe: grants Full Access to `SYSTEM` (`SY`) and
-/// `Administrators` (`BA`), and Read/Write to logged-in `Interactive Users` (`IU`) so
-/// non-elevated `rhelper-win` can talk to the `LocalSystem` service while blocking other
-/// non-interactive services and remote logons.
+/// Windows SDDL for the daemon named pipe:
+/// - `D:P`: protected DACL (no inherited ACEs)
+/// - `SY` / `BA`: Full Access for `SYSTEM` and `Administrators`
+/// - `IU`: File Read/Write (`FRFW`) for logged-in `Interactive Users` (local desktop + RDP)
+/// - `S:(ML;;NW;;;ME)`: Mandatory Integrity Label requiring Medium IL or higher (blocks Low-IL/sandboxed processes)
 #[cfg(windows)]
-pub const PIPE_SDDL: &str = "D:(A;;GA;;;SY)(A;;GA;;;BA)(A;;GRGW;;;IU)";
+pub const PIPE_SDDL: &str = "D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;FRFW;;;IU)S:(ML;;NW;;;ME)";
 
 #[cfg(windows)]
 fn build_pipe_security_descriptor(
@@ -134,6 +138,82 @@ pub fn bind_listener(endpoint: &str) -> Result<IpcListener> {
 
     let inner = opts.create_sync()?;
     Ok(IpcListener { inner })
+}
+
+/// Returns `true` if a connecting client executable at `client_exe` is authorized to send
+/// commands to the daemon located at `daemon_exe`.
+///
+/// Only permits `rhelper-win` and `rhelper-daemon` (for shutdown wake-up pings) residing
+/// in the exact same directory as the running daemon executable.
+pub fn is_authorized_client_exe(daemon_exe: &Path, client_exe: &Path) -> bool {
+    let (Some(daemon_dir), Some(client_dir)) = (daemon_exe.parent(), client_exe.parent()) else {
+        return false;
+    };
+    let Some(client_name) = client_exe.file_name().and_then(|s| s.to_str()) else {
+        return false;
+    };
+
+    #[cfg(windows)]
+    let same_dir = daemon_dir
+        .to_string_lossy()
+        .eq_ignore_ascii_case(&client_dir.to_string_lossy());
+    #[cfg(not(windows))]
+    let same_dir = daemon_dir == client_dir;
+
+    if !same_dir {
+        return false;
+    }
+
+    #[cfg(windows)]
+    {
+        client_name.eq_ignore_ascii_case("rhelper-win.exe")
+            || client_name.eq_ignore_ascii_case("rhelper-daemon.exe")
+    }
+    #[cfg(not(windows))]
+    {
+        client_name == "rhelper-win" || client_name == "rhelper-daemon"
+    }
+}
+
+/// Queries the full executable path of the client process connected to a Windows named pipe stream.
+#[cfg(windows)]
+pub fn peer_executable_path(stream: &Stream) -> std::io::Result<PathBuf> {
+    use std::ffi::OsString;
+    use std::os::windows::ffi::OsStringExt;
+    use std::os::windows::io::{AsHandle, AsRawHandle};
+    use windows_sys::Win32::Foundation::CloseHandle;
+    use windows_sys::Win32::System::Pipes::GetNamedPipeClientProcessId;
+    use windows_sys::Win32::System::Threading::{
+        OpenProcess, QueryFullProcessImageNameW, PROCESS_QUERY_LIMITED_INFORMATION,
+    };
+
+    let raw_handle = match stream {
+        Stream::NamedPipe(pipe) => pipe.as_handle().as_raw_handle(),
+    };
+
+    let mut client_pid: u32 = 0;
+    let ok = unsafe { GetNamedPipeClientProcessId(raw_handle.cast(), &mut client_pid) };
+    if ok == 0 || client_pid == 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+
+    let proc_handle = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, client_pid) };
+    if proc_handle.is_null() {
+        return Err(std::io::Error::last_os_error());
+    }
+
+    let mut buf = vec![0u16; 1024];
+    let mut len = buf.len() as u32;
+    let query_ok =
+        unsafe { QueryFullProcessImageNameW(proc_handle, 0, buf.as_mut_ptr(), &mut len) };
+    unsafe {
+        CloseHandle(proc_handle);
+    }
+    if query_ok == 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    buf.truncate(len as usize);
+    Ok(PathBuf::from(OsString::from_wide(&buf)))
 }
 
 /// Handles a single accepted client stream by reading one JSON-line request and writing one JSON-line response.
