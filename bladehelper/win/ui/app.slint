@@ -1095,7 +1095,7 @@ export component MainWindow inherits Window {
 
                             PillButton {
                                 label: root.display-max-hz + "Hz";
-                                active: !root.display-drr-enabled && root.display-current-hz == root.display-max-hz;
+                                active: root.display-drr-enabled || root.display-current-hz == root.display-max-hz;
                                 active-border: Theme.accent;
                                 active-fill: Theme.tint-accent;
                                 clicked => {
