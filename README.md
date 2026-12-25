@@ -1,50 +1,14 @@
 # Razer Laptop Tools
 
-The plan here is to use the solid foundation of tdakhran to build something that follows a few core pillars
+A cross-platform Rust toolkit and Synapse replacement for Razer Blade laptops, built around a shared USB HID library (`librazer`), a CLI (`bhelper`), and a lightweight Windows tray UI + background service (`rhelper`).
 
-* easy to maintain
-* able to add and adjust devices without needing to own them, i own 1 razer latop and dont plan on another at this time
-* cross platform (linux / windows)
-  
-## What's in this fork?
-* `librazer` — cross-platform Rust library for Razer laptop USB HID EC control
-* `bhelper` (`blade-helper`) — cross-platform CLI for managing Razer BIOS/EC settings and probing new devices (`probe-device`)
-* `rhelper-daemon` — power-efficient background service (event-driven Windows power & sleep/hibernate notifications, zero idle USB polling) for automatic AC ↔ Battery profile and lid-logo management
-* `rhelper-win` — lightweight G-Helper-inspired Windows system-tray UI (Slint Fluent Light/Dark mode) with a per-machine Windows MSI installer
+## What's in this repository?
 
-## RHelper (Windows Tray UI & Background Service)
+- **`rhelper-win` & `rhelper-daemon`** — lightweight G-Helper-inspired Windows system-tray UI and event-driven background service (zero idle USB polling) with a per-machine Windows MSI installer
+- **`bhelper` (`blade-helper`)** — cross-platform CLI for managing Razer BIOS/EC settings and probing new laptops (`probe-device`)
+- **`librazer`** — cross-platform Rust library for Razer laptop USB HID EC control
 
-`rhelper-win` + `rhelper-daemon` provide a lightweight, Synapse-free replacement for managing Razer Blade laptops on Windows:
-
-<p align="center">
-  <img src="rhelper/win/assets/screenshot.png" alt="RHelper Windows UI" width="380" />
-</p>
-
-### Highlights
-- **Power-Efficient Event-Driven Daemon**: uses Windows `GUID_ACDC_POWER_SOURCE` and suspend/resume notifications (zero idle USB HID polling) and reconciles EC state on startup and after sleep/Modern Standby/hibernate
-- **Decoupled Plugged-In & On-Battery Profiles**: configure AC and Battery performance modes independently without forcing invalid EC states
-- **Capability-Gated UI**: sections and mode tiles adapt automatically to each laptop's `Descriptor` / probed features (no empty or unsupported sections)
-- **Native Windows Fluent Light/Dark Mode**: follows Windows system theme automatically, frameless multi-monitor tray popup, full keyboard navigation, single-instance guard
-- **Battery Charge Limit & Lid Lighting**: native 50–80% / Off (100%) slider with one-time 100% charge button, plus *"Disable lid light on battery"* with automatic restore on AC
-- **Secured Windows Service & MSI Installer**: runs as `LocalSystem` with machine-wide config in `%ProgramData%\rhelper\daemon.toml` (protected `SYSTEM` + `Administrators` ACL) and a Medium-IL named pipe verifying `rhelper-win.exe` peer processes
-
-See [rhelper/win/REQUIREMENTS.md](rhelper/win/REQUIREMENTS.md) for the full specification.
-
-### Installing RHelper on Windows
-Download `RHelper-<version>-x64.msi` from [GitHub Releases](../../releases), or build locally with WiX Toolset v4+:
-
-```powershell
-.\rhelper\win\installer\package-msi.ps1
-```
-
-The MSI installs `rhelper-daemon.exe` and `rhelper-win.exe` to `C:\Program Files\RHelper\`, registers and starts `RHelperDaemon` as an automatic Windows Service, and adds a login autostart entry (`--minimized`) plus Start Menu shortcut.
-
-## Future Features 
-* TDP controls + bios controls
-* profiles
-* a guide on how to get this machine to behave and keep a somewhat consistent battery consumption
-
-## Supported Devices
+## Supported Laptops
 
 | Model | Model Number | Features |
 |-------|--------------|----------|
@@ -52,29 +16,60 @@ The MSI installs `rhelper-daemon.exe` and `rhelper-win.exe` to `C:\Program Files
 | Razer Blade 16" (2023) Black | RZ09-0483T | Performance, Fan, Keyboard, Logo, Battery Care, Lights Always On |
 | Razer Blade 14" (2025) | RZ09-0530 | Performance, Fan, Keyboard, Keyboard RGB, Fn Key Row, Logo, Battery Care, Charger |
 
-Additional models can be added - see [Adding Device Support](#adding-device-support) section.
+Don't see your laptop? See [Adding Support for Your Laptop](#adding-support-for-your-laptop).
 
-## Features
+## RHelper (Windows Tray UI & Background Service)
 
+`rhelper-win` + `rhelper-daemon` provide a fast, battery-friendly replacement for Razer Synapse on Windows:
+
+<p align="center">
+  <img src="rhelper/win/assets/screenshot.png" alt="RHelper Windows UI" width="380" />
+</p>
+
+### Features
+- **Power-Efficient Event-Driven Daemon**: subscribes to Windows `GUID_ACDC_POWER_SOURCE` and suspend/resume notifications (zero idle USB HID polling, zero idle tray CPU wakeups) and automatically reconciles EC state on startup and after sleep, Modern Standby, or hibernate
+- **Decoupled Plugged-In & On-Battery Profiles**: configure AC (`Silent`, `Balanced`, `Performance`, `Custom` with CPU/GPU boost) and Battery (`Battery Saver`, `Battery Balanced`) modes independently without forcing invalid EC states
+- **Fan Control**: Auto, Manual RPM (per-device EC limits), and Max Fan (in Custom mode)
+- **Battery Charge Limit**: Fluent slider whose blue track shows live battery charge % while the thumb sets the 50–80% / Off (100%) limit, plus a `Once: 100%` top-up button and live charging/draining wattage readout
+- **Laptop Display**: switch between 60Hz and max refresh rate (e.g. 120Hz) and toggle Windows 11 Dynamic Refresh Rate (DRR) on supported internal panels
+- **Keyboard & Lighting**: backlight brightness, Top Row (`F1–F12` vs `Media`) switch, shortcut to Windows Dynamic Lighting, Lid Logo control (`Off`, `Static`, `Breathing`), and *"Disable lid logo on battery"* with automatic restore on AC
+- **Native Windows 11 Look & Feel**: automatic Light/Dark mode + Windows accent color, rounded flyout corners, capability-gated sections, full keyboard navigation & UIA accessibility, single-instance guard
+- **Secured Windows Service**: runs as `LocalSystem` with machine-wide config in `%ProgramData%\rhelper\daemon.toml` (protected `SYSTEM` + `Administrators` ACL) and a hardened Medium-IL named pipe verifying `rhelper-win.exe` peer processes
+
+See [rhelper/win/REQUIREMENTS.md](rhelper/win/REQUIREMENTS.md) for the full specification.
+
+### Installing RHelper on Windows
+
+Download `RHelper-<version>-x64.msi` from [GitHub Releases](../../releases), or build locally with WiX Toolset v4+:
+
+```powershell
+.\rhelper\win\installer\package-msi.ps1
+```
+
+The MSI installs `rhelper-daemon.exe` and `rhelper-win.exe` to `C:\Program Files\RHelper\`, registers and starts `RHelperDaemon` as an automatic Windows Service, and adds an all-users login autostart entry (`--minimized`) plus Start Menu shortcut.
+
+## BHelper (`blade-helper` CLI)
+
+`bhelper` is a cross-platform command-line interface (Windows & Linux) backed by `librazer`.
+
+### Capabilities
 - **Performance Modes**: Balanced, Performance, Silent, Custom (with CPU/GPU boost control), Battery Saver, Battery Balanced
 - **Fan Control**: Auto, Manual RPM (single or independent CPU/GPU RPM, per-device range), Max Speed mode, live dual-fan RPM readout
-- **Keyboard**: Brightness (0-255), per-key RGB solid color (`#RRGGBB`), Function/Multimedia primary key row switch
+- **Keyboard**: Brightness (0–255), per-key RGB solid color (`#RRGGBB`), Function/Multimedia primary key row switch
 - **Lid Logo** (device-dependent): Off, Static, Breathing
 - **Battery Care**: Configurable charge limit (50–80% in 5% steps) and One-Time Full Charge override
 - **Power Source**: Detect Battery vs USB-C charger
 - **Lights Always On**: Keep lighting active when on battery
 
-## Installation
+### Installation
 
 ```bash
 cargo install --path bhelper
 ```
 
-### Linux: USB Permissions
+#### Linux: USB Permissions
 
-On Linux, you need udev rules to access USB devices without root:
-
-NOTE: this is only for testing and is very insecure, we will likely follow the pattern established by other razer tools
+On Linux, install udev rules to access the Razer USB HID device without root:
 
 ```bash
 sudo cp 99-razer.rules /etc/udev/rules.d/
@@ -84,18 +79,19 @@ sudo udevadm trigger
 
 Then unplug and replug your laptop (or reboot) for the rules to take effect.
 
-## Usage
+### Usage
 
 ```
 blade-helper [OPTIONS] <COMMAND>
 
 Commands:
-  status   Show current device status (all settings)
-  get      Get a specific setting value
-  set      Set a device setting
-  info     Show device information
-  config   Manage configuration
-  help     Print help
+  status        Show current device status (all settings)
+  get           Get a specific setting value
+  set           Set a device setting
+  info          Show device information
+  probe-device  Probe a connected Razer laptop and print a Descriptor snippet
+  config        Manage configuration
+  help          Print help
 
 Options:
   -v, --verbose  Enable verbose output
@@ -113,35 +109,27 @@ blade-helper status
 # Get device info
 blade-helper info
 
-# Set performance mode to silent
+# Set performance mode
 blade-helper set perf silent
-
-# Set custom performance with CPU/GPU boost
 blade-helper set perf custom
 blade-helper set cpu high
 blade-helper set gpu medium
 
-# Set fan to manual at 3500 RPM (or separate CPU / GPU RPM)
+# Set fan to manual at 3500 RPM (or separate CPU / GPU RPM) or auto
 blade-helper set fan manual 3500
 blade-helper set fan manual 3500 3000
-
-# Set fan to auto
 blade-helper set fan auto
-
-# Enable max fan speed
 blade-helper set fan max enable
 
-# Set keyboard brightness (0-255) and RGB color
+# Set keyboard brightness (0-255), RGB color, and Fn key row
 blade-helper set keyboard 128
 blade-helper set keyboard-color "#404040"
-
-# Switch Fn key row (function or multimedia primary)
 blade-helper set fn-key multimedia
 
-# Set logo mode (if supported)
+# Set lid logo mode (if supported)
 blade-helper set logo static
 
-# Enable battery care mode (optional --limit 50..80 in steps of 5)
+# Battery charge limit (50..80 in steps of 5) and one-time charge
 blade-helper set battery-care enable --limit 75
 blade-helper set one-time-charge enable
 
@@ -152,15 +140,21 @@ blade-helper get charger
 blade-helper --json status
 ```
 
-## Adding Device Support
+## Adding Support for Your Laptop
 
-1. Run `blade-helper probe-device` on your Razer laptop — it auto-detects the USB PID, BIOS/DMI model prefix, EC firmware version, fan RPM limits, and supported features, and prints a ready-to-paste `Descriptor` snippet
-2. Add the generated `Descriptor` entry (with supported `perf_modes` and `exit_perf_mode_ac` / `exit_perf_mode_battery`) to `librazer/src/descriptor.rs`
-3. Test with `blade-helper info` and `blade-helper status`
+You can add support for an unrecognized Razer Blade model using `blade-helper probe-device`:
+
+1. Run the probe command on your Razer laptop (works on both Windows and Linux):
+   ```bash
+   blade-helper probe-device
+   ```
+   This safely issues read-only EC queries to detect your USB PID, BIOS/DMI model number prefix, EC firmware version, fan RPM limits, and supported features, and prints a ready-to-paste Rust `Descriptor` snippet.
+2. Paste the generated `Descriptor` into `SUPPORTED` in [librazer/src/descriptor.rs](librazer/src/descriptor.rs), and verify its supported `perf_modes` and exit fallback modes (`exit_perf_mode_ac` / `exit_perf_mode_battery`).
+3. Verify your device with `blade-helper info` and `blade-helper status`, then open a PR!
 
 ## Reverse Engineering
 
-Read about the reverse engineering process for Razer Blade 16 in [data/README.md](data/README.md). You can follow the steps and adjust the utility for other Razer laptops.
+Read about the USB HID protocol and reverse engineering process in [data/README.md](data/README.md).
 
 ## Acknowledgments
 
