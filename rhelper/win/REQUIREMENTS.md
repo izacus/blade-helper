@@ -50,8 +50,8 @@
 2. **Fan Control**:
    - `Auto`, `Manual`, and `Max Fan` pill buttons plus a live-preview RPM slider bounded by the device's EC-reported `fan_rpm_range` (`0x0d83`, e.g., 2300–5700 RPM).
 3. **Battery Health Optimizer** *(shown when supported)*:
-   - Single wide draggable progress bar (50–80% in 5% steps; dragging fully to the right at 100% disables battery health; keyboard-accessible via `Left`/`Right` arrows).
-   - Compact `100%` button at the right edge of the bar that toggles one-time 100% charge.
+   - Native Fluent slider (50–80% in 5% steps, with the rightmost notch at 100% disabling battery health; keyboard-accessible via `Left`/`Right` arrows).
+   - Compact `100%` button at the right edge of the slider that toggles one-time 100% charge.
    - Gray status caption underneath reading `"One-time charge 100%"` whenever one-time charge is enabled.
 4. **Laptop Keyboard & Lid Logo** *(shown per supported features)*:
    - Keyboard backlight brightness slider (0–100%), right-aligned `FN-Lock` (`F1–F12` vs. `Media`) pill toggle, Lid Logo mode pills (`Off`, `Static`, `Breathing`), and a `"Disable lid light on battery"` checkbox that automatically turns off the lid light on battery and restores its previous mode when plugged back in.
