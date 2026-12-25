@@ -692,8 +692,8 @@ export component MainWindow inherits Window {
                     }
                 }
 
-                // ─── Laptop Keyboard & Lid Logo ────────────────────────────
-                SectionCard {
+                // ─── Laptop Keyboard ───────────────────────────────────────
+                if root.has-kbd-backlight || root.has-fn-key-row: SectionCard {
                     VerticalLayout {
                         padding: 10px;
                         spacing: 7px;
@@ -736,8 +736,21 @@ export component MainWindow inherits Window {
                                 root.keyboard-brightness-changed(root.keyboard-brightness);
                             }
                         }
+                    }
+                }
 
-                        if root.has-lid-logo: HorizontalLayout {
+                // ─── Lighting (Lid Logo) ───────────────────────────────────
+                if root.has-lid-logo: SectionCard {
+                    VerticalLayout {
+                        padding: 10px;
+                        spacing: 7px;
+
+                        SectionHeader {
+                            icon-commands: "M 9 18 H 15 M 10 21 H 14 M 12 3 A 6 6 0 0 0 8 13.5 C 8.8 14.3 9 15.2 9 16 H 15 C 15 15.2 15.2 14.3 16 13.5 A 6 6 0 0 0 12 3";
+                            title: "Lighting";
+                        }
+
+                        HorizontalLayout {
                             spacing: 7px;
                             Text {
                                 text: "Lid Logo";
@@ -772,7 +785,7 @@ export component MainWindow inherits Window {
                             }
                         }
 
-                        if root.has-lid-logo: CheckBox {
+                        CheckBox {
                             text: "Disable lid light on battery";
                             checked: root.disable-lid-logo-on-battery;
                             enabled: root.connected;
