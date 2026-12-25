@@ -4,12 +4,11 @@ use clap::{Parser, Subcommand};
 use log::{error, info, warn};
 use rhelper_core::{ipc, DaemonConfig};
 use rhelper_daemon::controller::DeviceController;
+use rhelper_daemon::power_monitor::PowerMonitor;
 use std::sync::{
     atomic::{AtomicBool, Ordering},
     Arc, Mutex,
 };
-use std::thread;
-use std::time::Duration;
 
 #[derive(Parser)]
 #[command(
@@ -105,15 +104,11 @@ pub(crate) fn run_daemon_loop(shutdown: Arc<AtomicBool>) {
     let poll_ms = config.poll_interval_ms.max(500);
     let controller = Arc::new(Mutex::new(DeviceController::new(config)));
 
-    // Background power-source monitor thread for automatic AC <-> Battery profile switching
+    // Event-driven power-source monitor (zero idle USB polling on Windows; fallback elsewhere)
     let poll_ctrl = controller.clone();
-    let poll_shutdown = shutdown.clone();
-    let poll_handle = thread::spawn(move || {
-        while !poll_shutdown.load(Ordering::Relaxed) {
-            if let Ok(mut ctrl) = poll_ctrl.lock() {
-                ctrl.poll_power_source();
-            }
-            thread::sleep(Duration::from_millis(poll_ms));
+    let power_monitor = PowerMonitor::start(shutdown.clone(), poll_ms, move || {
+        if let Ok(mut ctrl) = poll_ctrl.lock() {
+            ctrl.poll_power_source();
         }
     });
 
@@ -125,7 +120,7 @@ pub(crate) fn run_daemon_loop(shutdown: Arc<AtomicBool>) {
         Err(e) => {
             error!("Failed to bind IPC listener: {}", e);
             shutdown.store(true, Ordering::SeqCst);
-            let _ = poll_handle.join();
+            power_monitor.stop();
             return;
         }
     };
@@ -153,5 +148,5 @@ pub(crate) fn run_daemon_loop(shutdown: Arc<AtomicBool>) {
     }
 
     shutdown.store(true, Ordering::SeqCst);
-    let _ = poll_handle.join();
+    power_monitor.stop();
 }
