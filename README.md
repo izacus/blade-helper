@@ -1,10 +1,10 @@
 # Razer Laptop Tools
 
-A cross-platform Rust toolkit and Synapse replacement for Razer Blade laptops, built around a shared USB HID library (`librazer`), a CLI (`bhelper`), and a lightweight Windows tray UI + background service (`rhelper`).
+A cross-platform Rust toolkit and Synapse replacement for Razer Blade laptops, built around a shared USB HID library (`librazer`), a CLI (`bhelper`), and a lightweight Windows tray UI + background service (`bladehelper`).
 
 ## What's in this repository?
 
-- **`rhelper-win` & `rhelper-daemon`** — lightweight G-Helper-inspired Windows system-tray UI and event-driven background service (zero idle USB polling) with a per-machine Windows MSI installer
+- **`bladehelper-win` & `bladehelper-daemon`** — lightweight G-Helper-inspired Windows system-tray UI and event-driven background service (zero idle USB polling) with a per-machine Windows MSI installer
 - **`bhelper` (`blade-helper`)** — cross-platform CLI for managing Razer BIOS/EC settings and probing new laptops (`probe-device`)
 - **`librazer`** — cross-platform Rust library for Razer laptop USB HID EC control
 
@@ -30,12 +30,12 @@ A cross-platform Rust toolkit and Synapse replacement for Razer Blade laptops, b
 
 Don't see your laptop? See [Adding Support for Your Laptop](#adding-support-for-your-laptop).
 
-## RHelper (Windows Tray UI & Background Service)
+## BladeHelper (Windows Tray UI & Background Service)
 
-`rhelper-win` + `rhelper-daemon` provide a fast, battery-friendly replacement for Razer Synapse on Windows:
+`bladehelper-win` + `bladehelper-daemon` provide a fast, battery-friendly replacement for Razer Synapse on Windows:
 
 <p align="center">
-  <img src="rhelper/win/assets/screenshot.png" alt="RHelper Windows UI" width="380" />
+  <img src="bladehelper/win/assets/screenshot.png" alt="BladeHelper Windows UI" width="380" />
 </p>
 
 ### Features
@@ -46,19 +46,19 @@ Don't see your laptop? See [Adding Support for Your Laptop](#adding-support-for-
 - **Laptop Display**: switch between 60Hz and max refresh rate (e.g. 120Hz) and toggle Windows 11 Dynamic Refresh Rate (DRR) on supported internal panels
 - **Keyboard & Lighting**: backlight brightness, Top Row (`F1–F12` vs `Media`) switch, shortcut to Windows Dynamic Lighting, Lid Logo control (`Off`, `Static`, `Breathing`), and *"Disable lid logo on battery"* with automatic restore on AC
 - **Native Windows 11 Look & Feel**: automatic Light/Dark mode + Windows accent color, rounded flyout corners, capability-gated sections, full keyboard navigation & UIA accessibility, single-instance guard
-- **Secured Windows Service**: runs as `LocalSystem` with machine-wide config in `%ProgramData%\rhelper\daemon.toml` (protected `SYSTEM` + `Administrators` ACL) and a hardened Medium-IL named pipe verifying `rhelper-win.exe` peer processes
+- **Secured Windows Service**: runs as `LocalSystem` with machine-wide config in `%ProgramData%\bladehelper\daemon.toml` (protected `SYSTEM` + `Administrators` ACL) and a hardened Medium-IL named pipe verifying `bladehelper-win.exe` peer processes
 
-See [rhelper/win/REQUIREMENTS.md](rhelper/win/REQUIREMENTS.md) for the full specification.
+See [bladehelper/win/REQUIREMENTS.md](bladehelper/win/REQUIREMENTS.md) for the full specification.
 
-### Installing RHelper on Windows
+### Installing BladeHelper on Windows
 
-Download `RHelper-<version>-x64.msi` from [GitHub Releases](../../releases), or build locally with WiX Toolset v4+:
+Download `BladeHelper-<version>-x64.msi` from [GitHub Releases](../../releases), or build locally with WiX Toolset v4+:
 
 ```powershell
-.\rhelper\win\installer\package-msi.ps1
+.\bladehelper\win\installer\package-msi.ps1
 ```
 
-The MSI installs `rhelper-daemon.exe` and `rhelper-win.exe` to `C:\Program Files\RHelper\`, registers and starts `RHelperDaemon` as an automatic Windows Service, and adds an all-users login autostart entry (`--minimized`) plus Start Menu shortcut.
+The MSI installs `bladehelper-daemon.exe` and `bladehelper-win.exe` to `C:\Program Files\BladeHelper\`, registers and starts `BladeHelperDaemon` as an automatic Windows Service, and adds an all-users login autostart entry (`--minimized`) plus Start Menu shortcut.
 
 ## BHelper (`blade-helper` CLI)
 

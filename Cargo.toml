@@ -3,9 +3,9 @@ resolver = "2"
 members = [
     "librazer",
     "bhelper",
-    "rhelper/core",
-    "rhelper/daemon",
-    "rhelper/win",
+    "bladehelper/core",
+    "bladehelper/daemon",
+    "bladehelper/win",
 ]
 
 [workspace.package]

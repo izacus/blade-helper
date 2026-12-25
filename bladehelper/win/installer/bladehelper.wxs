@@ -1,0 +1,102 @@
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <Package
+      Name="BladeHelper"
+      Manufacturer="razer-laptop-tools"
+      Version="$(var.ProductVersion)"
+      UpgradeCode="D9F4A7C2-8B1E-4E3A-9C6F-2A5D8E1B4F70"
+      Scope="perMachine">
+
+    <SummaryInformation
+        Description="BladeHelper — Lightweight Razer Blade Control Panel and Background Service"
+        Manufacturer="razer-laptop-tools" />
+
+    <MajorUpgrade
+        AllowSameVersionUpgrades="yes"
+        DowngradeErrorMessage="A newer version of BladeHelper is already installed." />
+
+    <MediaTemplate EmbedCab="yes" />
+
+    <Icon Id="BladeHelperIcon" SourceFile="$(var.AssetsDir)\bladehelper.ico" />
+    <Property Id="ARPPRODUCTICON" Value="BladeHelperIcon" />
+
+    <StandardDirectory Id="ProgramFiles64Folder">
+      <Directory Id="INSTALLFOLDER" Name="BladeHelper">
+        <Component Id="DaemonComponent" Guid="E41C2B90-7A3D-4F6E-B28A-1D9E5C3F0A81">
+          <File
+              Id="BladeHelperDaemonExe"
+              Source="$(var.BinDir)\bladehelper-daemon.exe"
+              KeyPath="yes" />
+          <ServiceInstall
+              Id="BladeHelperDaemonService"
+              Name="BladeHelperDaemon"
+              DisplayName="BladeHelper Daemon"
+              Description="Background service for Razer laptop power profile switching and hardware control"
+              Type="ownProcess"
+              Start="auto"
+              ErrorControl="normal"
+              Arguments="--service"
+              Account="LocalSystem"
+              Vital="yes" />
+          <ServiceControl
+              Id="BladeHelperDaemonServiceControl"
+              Name="BladeHelperDaemon"
+              Start="install"
+              Stop="both"
+              Remove="uninstall"
+              Wait="yes" />
+        </Component>
+
+        <Component Id="UiComponent" Guid="F82D3E01-9B4C-4A7F-C39B-2E0F6D4A1B92">
+          <File
+              Id="BladeHelperWinExe"
+              Source="$(var.BinDir)\bladehelper-win.exe"
+              KeyPath="yes" />
+          <!-- Start BladeHelper minimized in the system tray for all users at login -->
+          <RegistryValue
+              Root="HKLM"
+              Key="SOFTWARE\Microsoft\Windows\CurrentVersion\Run"
+              Name="BladeHelper"
+              Type="string"
+              Value="&quot;[INSTALLFOLDER]bladehelper-win.exe&quot; --minimized" />
+        </Component>
+      </Directory>
+    </StandardDirectory>
+
+    <StandardDirectory Id="CommonAppDataFolder">
+      <Directory Id="BladeHelperDataFolder" Name="bladehelper">
+        <Component Id="DataDirComponent" Guid="A15E4F12-6C5D-4B80-D40C-3F107E5B2CA3">
+          <CreateFolder />
+        </Component>
+      </Directory>
+    </StandardDirectory>
+
+    <StandardDirectory Id="ProgramMenuFolder">
+      <Directory Id="BladeHelperMenuFolder" Name="BladeHelper">
+        <Component Id="StartMenuShortcutComponent" Guid="B26F5023-7D6E-4C91-E51D-40218F6C3DB4">
+          <Shortcut
+              Id="BladeHelperStartMenuShortcut"
+              Name="BladeHelper"
+              Description="Razer Blade Control Panel"
+              Target="[INSTALLFOLDER]bladehelper-win.exe"
+              WorkingDirectory="INSTALLFOLDER"
+              Icon="BladeHelperIcon" />
+          <RemoveFolder Id="RemoveBladeHelperMenuFolder" On="uninstall" />
+          <RegistryValue
+              Root="HKLM"
+              Key="Software\razer-laptop-tools\BladeHelper"
+              Name="StartMenuShortcutInstalled"
+              Type="integer"
+              Value="1"
+              KeyPath="yes" />
+        </Component>
+      </Directory>
+    </StandardDirectory>
+
+    <Feature Id="MainFeature" Title="BladeHelper" Level="1">
+      <ComponentRef Id="DaemonComponent" />
+      <ComponentRef Id="UiComponent" />
+      <ComponentRef Id="DataDirComponent" />
+      <ComponentRef Id="StartMenuShortcutComponent" />
+    </Feature>
+  </Package>
+</Wix>

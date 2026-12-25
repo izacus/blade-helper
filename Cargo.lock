@@ -585,6 +585,50 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3ded4057c258ba199e2d26386d3af3780957ecaee6c4ef4041c6b4b8b97c0b06"
 
 [[package]]
+name = "bladehelper-core"
+version = "0.9.0"
+dependencies = [
+ "directories",
+ "interprocess",
+ "librazer",
+ "log",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.24",
+ "toml 1.2.3+spec-1.1.0",
+ "windows-sys 0.101.0",
+]
+
+[[package]]
+name = "bladehelper-daemon"
+version = "0.9.0"
+dependencies = [
+ "bladehelper-core",
+ "clap",
+ "env_logger",
+ "librazer",
+ "log",
+ "windows-service",
+ "windows-sys 0.101.0",
+ "winresource",
+]
+
+[[package]]
+name = "bladehelper-win"
+version = "0.9.0"
+dependencies = [
+ "bladehelper-core",
+ "env_logger",
+ "librazer",
+ "log",
+ "slint",
+ "slint-build",
+ "tray-icon",
+ "windows-sys 0.101.0",
+ "winresource",
+]
+
+[[package]]
 name = "block2"
 version = "0.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4272,50 +4316,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "47b34b781b31e5d73e9fbc8689c70551fd1ade9a19e3e28cfec8580a79290cc4"
 dependencies = [
  "bytemuck",
-]
-
-[[package]]
-name = "rhelper-core"
-version = "0.9.0"
-dependencies = [
- "directories",
- "interprocess",
- "librazer",
- "log",
- "serde",
- "serde_json",
- "thiserror 2.0.24",
- "toml 1.2.3+spec-1.1.0",
- "windows-sys 0.101.0",
-]
-
-[[package]]
-name = "rhelper-daemon"
-version = "0.9.0"
-dependencies = [
- "clap",
- "env_logger",
- "librazer",
- "log",
- "rhelper-core",
- "windows-service",
- "windows-sys 0.101.0",
- "winresource",
-]
-
-[[package]]
-name = "rhelper-win"
-version = "0.9.0"
-dependencies = [
- "env_logger",
- "librazer",
- "log",
- "rhelper-core",
- "slint",
- "slint-build",
- "tray-icon",
- "windows-sys 0.101.0",
- "winresource",
 ]
 
 [[package]]

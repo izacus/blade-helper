@@ -2,10 +2,10 @@ fn main() {
     #[cfg(windows)]
     {
         if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
-            println!("cargo:rerun-if-changed=../rhelper/win/assets/rhelper.ico");
+            println!("cargo:rerun-if-changed=../bladehelper/win/assets/bladehelper.ico");
             let ver = env!("CARGO_PKG_VERSION");
             let mut res = winresource::WindowsResource::new();
-            res.set_icon("../rhelper/win/assets/rhelper.ico");
+            res.set_icon("../bladehelper/win/assets/bladehelper.ico");
             res.set_language(0x0409);
             res.set("FileDescription", "Blade Helper — Razer Laptop CLI");
             res.set("ProductName", "Razer Laptop Tools");

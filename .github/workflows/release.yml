@@ -25,12 +25,12 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - name: Build release binaries
-        run: cargo build --release --package bhelper --package rhelper-daemon
+        run: cargo build --release --package bhelper --package bladehelper-daemon
       - name: Stage Linux artifacts
         run: |
           mkdir -p dist
           cp target/release/bhelper dist/bhelper-linux-amd64
-          cp target/release/rhelper-daemon dist/rhelper-daemon-linux-amd64
+          cp target/release/bladehelper-daemon dist/bladehelper-daemon-linux-amd64
       - name: Upload Linux release artifacts
         uses: actions/upload-artifact@v7
         with:
@@ -50,18 +50,18 @@ jobs:
       - name: Install WiX Toolset v5
         run: dotnet tool install --global wix --version 5.0.2
       - name: Build release binaries
-        run: cargo build --release --package bhelper --package rhelper-daemon --package rhelper-win
+        run: cargo build --release --package bhelper --package bladehelper-daemon --package bladehelper-win
       - name: Build Windows MSI installer
         shell: pwsh
-        run: .\rhelper\win\installer\package-msi.ps1 -SkipBuild
+        run: .\bladehelper\win\installer\package-msi.ps1 -SkipBuild
       - name: Stage Windows artifacts
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path dist | Out-Null
           Copy-Item target\release\bhelper.exe dist\bhelper-windows-x64.exe
-          Copy-Item target\release\rhelper-daemon.exe dist\rhelper-daemon-windows-x64.exe
-          Copy-Item target\release\rhelper-win.exe dist\rhelper-win-windows-x64.exe
-          Copy-Item target\release\RHelper-*-x64.msi dist\
+          Copy-Item target\release\bladehelper-daemon.exe dist\bladehelper-daemon-windows-x64.exe
+          Copy-Item target\release\bladehelper-win.exe dist\bladehelper-win-windows-x64.exe
+          Copy-Item target\release\BladeHelper-*-x64.msi dist\
       - name: Upload Windows release artifacts
         uses: actions/upload-artifact@v7
         with:
