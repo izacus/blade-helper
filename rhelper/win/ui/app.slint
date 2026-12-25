@@ -199,6 +199,127 @@ component BadgePill inherits Rectangle {
     }
 }
 
+// Wide draggable battery charge limit progress bar (50-80% in 5% steps, 100% = limit off)
+component BatteryChargeBar inherits Rectangle {
+    in-out property <bool> care-enabled: true;
+    in-out property <int> charge-limit: 80;
+    in property <bool> enabled: true;
+    callback committed(bool, int);
+
+    property <int> effective-pct: root.care-enabled ? root.charge-limit : 100;
+
+    function apply-ratio(ratio: float) {
+        let raw = ratio * 100.0;
+        if (raw >= 90.0) {
+            root.care-enabled = false;
+        } else {
+            root.care-enabled = true;
+            root.charge-limit = Math.max(50, Math.min(80, Math.round(raw / 5.0) * 5));
+        }
+    }
+
+    forward-focus: fs;
+    height: 30px;
+    horizontal-stretch: 1;
+    border-radius: 6px;
+    background: !root.enabled ? Theme.tile-disabled : Theme.tile;
+    border-width: fs.has-focus ? 1.5px : 1px;
+    border-color: fs.has-focus ? Theme.focus-ring
+        : (root.enabled && root.care-enabled) ? Theme.accent-green
+        : Theme.border;
+    clip: true;
+
+    // Filled progress bar
+    Rectangle {
+        x: 0px;
+        y: 0px;
+        width: parent.width * (root.effective-pct / 100.0);
+        height: parent.height;
+        background: !root.enabled ? Theme.tile-disabled
+            : root.care-enabled ? Theme.tint-green
+            : Theme.tint-blue;
+    }
+
+    // Subtle right-edge drag handle indicator when limit is active
+    if root.enabled && root.care-enabled: Rectangle {
+        x: Math.max(0px, parent.width * (root.effective-pct / 100.0) - 3px);
+        y: 4px;
+        width: 3px;
+        height: parent.height - 8px;
+        border-radius: 1.5px;
+        background: Theme.accent-green;
+    }
+
+    // Subtle tick markers at 50%, 60%, 70%, 80%
+    for tick in [50, 60, 70, 80]: Rectangle {
+        x: parent.width * (tick / 100.0) - 0.5px;
+        y: parent.height - 5px;
+        width: 1px;
+        height: 4px;
+        background: Theme.fg-disabled;
+        opacity: 0.45;
+    }
+
+    // Centered percentage label
+    Text {
+        text: root.care-enabled ? (root.charge-limit + "%") : "Off (100%)";
+        font-size: 12px;
+        font-weight: 600;
+        color: !root.enabled ? Theme.fg-disabled : Theme.fg;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+
+    fs := FocusScope {
+        enabled: root.enabled;
+        key-pressed(event) => {
+            if (event.text == Key.LeftArrow) {
+                if (!root.care-enabled) {
+                    root.care-enabled = true;
+                    root.charge-limit = 80;
+                } else if (root.charge-limit > 50) {
+                    root.charge-limit = root.charge-limit - 5;
+                }
+                root.committed(root.care-enabled, root.charge-limit);
+                return accept;
+            }
+            if (event.text == Key.RightArrow) {
+                if (root.care-enabled) {
+                    if (root.charge-limit < 80) {
+                        root.charge-limit = root.charge-limit + 5;
+                    } else {
+                        root.care-enabled = false;
+                    }
+                    root.committed(root.care-enabled, root.charge-limit);
+                }
+                return accept;
+            }
+            return reject;
+        }
+    }
+
+    touch := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: root.enabled ? ew-resize : default;
+        pointer-event(ev) => {
+            if (ev.button == PointerEventButton.left && self.width > 0px) {
+                if (ev.kind == PointerEventKind.down) {
+                    fs.focus();
+                    root.apply-ratio(self.mouse-x / self.width);
+                } else if (ev.kind == PointerEventKind.up) {
+                    root.apply-ratio(self.mouse-x / self.width);
+                    root.committed(root.care-enabled, root.charge-limit);
+                }
+            }
+        }
+        moved => {
+            if (self.pressed && self.width > 0px) {
+                root.apply-ratio(self.mouse-x / self.width);
+            }
+        }
+    }
+}
+
 // Section header with inline monochrome vector icon + title + optional right-side telemetry
 component SectionHeader inherits HorizontalLayout {
     in property <string> icon-commands;
@@ -620,31 +741,29 @@ export component MainWindow inherits Window {
                 if root.has-battery-care: SectionCard {
                     VerticalLayout {
                         padding: 10px;
-                        spacing: 7px;
+                        spacing: 6px;
 
                         SectionHeader {
                             icon-commands: "M 12 3 L 5 6 V 12 C 5 16.5 8 20 12 21 C 16 20 19 16.5 19 12 V 6 Z M 9 12 L 11 14 L 15 10";
                             title: "Battery Charge Limit: " + (root.battery-care-enabled ? (root.battery-charge-limit + "%") : "Off");
-                            right-text: root.one-time-charge ? "One-Time 100%" : "";
                         }
 
                         HorizontalLayout {
                             spacing: 7px;
 
-                            PillButton {
-                                label: root.battery-care-enabled ? "Limit: On" : "Limit: Off";
-                                active: root.battery-care-enabled;
-                                active-border: Theme.accent-green;
-                                active-fill: Theme.tint-green;
+                            BatteryChargeBar {
+                                care-enabled <=> root.battery-care-enabled;
+                                charge-limit <=> root.battery-charge-limit;
                                 enabled: root.connected;
-                                clicked => {
-                                    root.battery-care-enabled = !root.battery-care-enabled;
-                                    root.battery-care-changed(root.battery-care-enabled, root.battery-charge-limit);
+                                committed(enabled, limit) => {
+                                    root.battery-care-changed(enabled, limit);
                                 }
                             }
 
                             PillButton {
-                                label: "One-Time 100%";
+                                label: "100%";
+                                width: 56px;
+                                height: 30px;
                                 active: root.one-time-charge;
                                 active-border: Theme.accent-blue;
                                 active-fill: Theme.tint-blue;
@@ -656,19 +775,10 @@ export component MainWindow inherits Window {
                             }
                         }
 
-                        Slider {
-                            minimum: 50;
-                            maximum: 80;
-                            step: 5;
-                            value: root.battery-charge-limit;
-                            enabled: root.connected && root.battery-care-enabled;
-                            changed(v) => {
-                                root.battery-charge-limit = Math.round(v / 5) * 5;
-                            }
-                            released(v) => {
-                                root.battery-charge-limit = Math.round(v / 5) * 5;
-                                root.battery-care-changed(root.battery-care-enabled, root.battery-charge-limit);
-                            }
+                        if root.one-time-charge: Text {
+                            text: "One-time charge 100%";
+                            font-size: 11px;
+                            color: Theme.fg-subtle;
                         }
                     }
                 }
