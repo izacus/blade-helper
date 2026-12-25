@@ -182,7 +182,7 @@ impl Device {
             [0_u8; 1] // report id
                 .iter()
                 .copied()
-                .chain(Into::<Vec<u8>>::into(&report).into_iter())
+                .chain(Into::<Vec<u8>>::into(&report))
                 .collect::<Vec<_>>()
                 .as_slice(),
         )?;
