@@ -60,13 +60,11 @@ impl Default for DaemonConfig {
 impl DaemonConfig {
     /// Returns the default OS-specific machine-wide config file path.
     ///
-    /// On Windows, uses `%ProgramData%\rhelper\daemon.toml` so settings are shared across all
-    /// users and accessible to `rhelper-daemon` when running as a Windows Service (`LocalSystem`).
+    /// On Windows, resolves `FOLDERID_ProgramData` via `SHGetKnownFolderPath` (never trusting
+    /// mutable environment variables) so settings are stored at `C:\ProgramData\rhelper\daemon.toml`.
     #[cfg(windows)]
     pub fn default_path() -> Option<PathBuf> {
-        let base = std::env::var_os("ProgramData")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| PathBuf::from(r"C:\ProgramData"));
+        let base = known_program_data_dir().unwrap_or_else(|| PathBuf::from(r"C:\ProgramData"));
         Some(base.join("rhelper").join("daemon.toml"))
     }
 
@@ -104,16 +102,13 @@ impl DaemonConfig {
         Ok(())
     }
 
-    /// Saves config to `path`, creating parent directories and restricting permissions so
-    /// other services and unprivileged users cannot read or modify it.
+    /// Saves config to `path`, creating parent directories, rejecting reparse points/symlinks,
+    /// and restricting permissions so other services and unprivileged users cannot read or modify it.
     pub fn save_to(&self, path: &PathBuf) -> std::io::Result<()> {
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent)?;
-        }
-        let body = toml::to_string_pretty(self)
-            .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
-        fs::write(path, body)?;
-        if let Some(parent) = path.parent() {
+            reject_reparse_point(parent)?;
+            // Restrict directory before writing when running elevated
             if let Err(e) = restrict_path_permissions(parent) {
                 log::warn!(
                     "Could not restrict permissions on config dir {}: {}",
@@ -122,13 +117,24 @@ impl DaemonConfig {
                 );
             }
         }
-        if let Err(e) = restrict_path_permissions(path) {
+        if path.exists() {
+            reject_reparse_point(path)?;
+        }
+        let body = toml::to_string_pretty(self)
+            .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
+        let tmp_path = path.with_extension("toml.tmp");
+        if tmp_path.exists() {
+            reject_reparse_point(&tmp_path)?;
+        }
+        fs::write(&tmp_path, body)?;
+        if let Err(e) = restrict_path_permissions(&tmp_path) {
             log::warn!(
-                "Could not restrict permissions on config file {}: {}",
-                path.display(),
+                "Could not restrict permissions on temp config file {}: {}",
+                tmp_path.display(),
                 e
             );
         }
+        fs::rename(&tmp_path, path)?;
         Ok(())
     }
 
@@ -139,6 +145,71 @@ impl DaemonConfig {
         }
         Ok(())
     }
+}
+
+/// Resolves the canonical Windows `ProgramData` directory via `SHGetKnownFolderPath`.
+#[cfg(windows)]
+fn known_program_data_dir() -> Option<PathBuf> {
+    use std::ffi::OsString;
+    use std::os::windows::ffi::OsStringExt;
+    use std::ptr;
+    use windows_sys::Win32::System::Com::CoTaskMemFree;
+    use windows_sys::Win32::UI::Shell::{FOLDERID_ProgramData, SHGetKnownFolderPath};
+
+    unsafe {
+        let mut raw: *mut u16 = ptr::null_mut();
+        let hr = SHGetKnownFolderPath(&FOLDERID_ProgramData, 0, ptr::null_mut(), &mut raw);
+        if hr != 0 || raw.is_null() {
+            return None;
+        }
+        let mut len = 0usize;
+        while *raw.add(len) != 0 {
+            len += 1;
+        }
+        let slice = std::slice::from_raw_parts(raw, len);
+        let path = PathBuf::from(OsString::from_wide(slice));
+        CoTaskMemFree(raw.cast());
+        Some(path)
+    }
+}
+
+/// Rejects NTFS symlinks / directory junctions / reparse points to prevent `LocalSystem`
+/// arbitrary file or DACL overwrite attacks.
+#[cfg(windows)]
+fn reject_reparse_point(path: &Path) -> std::io::Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Storage::FileSystem::{
+        GetFileAttributesW, FILE_ATTRIBUTE_REPARSE_POINT, INVALID_FILE_ATTRIBUTES,
+    };
+
+    let wide: Vec<u16> = path
+        .as_os_str()
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+    let attrs = unsafe { GetFileAttributesW(wide.as_ptr()) };
+    if attrs == INVALID_FILE_ATTRIBUTES {
+        return Err(std::io::Error::last_os_error());
+    }
+    if (attrs & FILE_ATTRIBUTE_REPARSE_POINT) != 0 {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::PermissionDenied,
+            format!("Refusing to operate on reparse point: {}", path.display()),
+        ));
+    }
+    Ok(())
+}
+
+#[cfg(not(windows))]
+fn reject_reparse_point(path: &Path) -> std::io::Result<()> {
+    let meta = fs::symlink_metadata(path)?;
+    if meta.file_type().is_symlink() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::PermissionDenied,
+            format!("Refusing to operate on symlink: {}", path.display()),
+        ));
+    }
+    Ok(())
 }
 
 /// Protected Windows SDDL: disables ACL inheritance from `%ProgramData%` and grants
@@ -191,6 +262,7 @@ pub fn restrict_path_permissions(path: &Path) -> std::io::Result<()> {
         );
         return Ok(());
     }
+    reject_reparse_point(path)?;
     use std::ffi::OsStr;
     use std::os::windows::ffi::OsStrExt;
     use std::ptr;

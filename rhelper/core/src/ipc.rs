@@ -2,11 +2,16 @@ use crate::protocol::{Request, Response};
 use interprocess::local_socket::{
     prelude::*, GenericFilePath, GenericNamespaced, ListenerOptions, Name, Stream,
 };
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::path::Path;
 #[cfg(windows)]
 use std::path::PathBuf;
 use thiserror::Error;
+
+/// Maximum IPC request line size accepted by the daemon (64 KiB) to prevent OOM DoS.
+pub const MAX_IPC_REQUEST_BYTES: u64 = 64 * 1024;
+/// Maximum IPC response line size accepted by clients (256 KiB).
+pub const MAX_IPC_RESPONSE_BYTES: u64 = 256 * 1024;
 
 /// Default IPC endpoint name (`\\.\pipe\rhelper-daemon` on Windows, `@rhelper-daemon.sock` / `/tmp/rhelper-daemon.sock` on Linux).
 pub const DEFAULT_PIPE_NAME: &str = "rhelper-daemon.sock";
@@ -44,9 +49,15 @@ pub fn send_request(endpoint: &str, request: &Request) -> Result<Response> {
     stream.write_all(payload.as_bytes())?;
     stream.flush()?;
 
-    let mut reader = BufReader::new(stream);
+    let mut reader = BufReader::new(stream).take(MAX_IPC_RESPONSE_BYTES);
     let mut line = String::new();
     reader.read_line(&mut line)?;
+    if !line.ends_with('\n') && line.len() as u64 >= MAX_IPC_RESPONSE_BYTES {
+        return Err(IpcError::Io(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "IPC response exceeded maximum allowed size",
+        )));
+    }
     let response: Response = serde_json::from_str(line.trim())?;
     Ok(response)
 }
@@ -71,10 +82,12 @@ impl IpcListener {
 /// Windows SDDL for the daemon named pipe:
 /// - `D:P`: protected DACL (no inherited ACEs)
 /// - `SY` / `BA`: Full Access for `SYSTEM` and `Administrators`
-/// - `IU`: File Read/Write (`FRFW`) for logged-in `Interactive Users` (local desktop + RDP)
+/// - `IU`: `0x0012019b` (Read/Write **without** `FILE_CREATE_PIPE_INSTANCE` `0x0004`, so
+///   interactive users can connect from local desktop or RDP but cannot squat extra pipe instances)
 /// - `S:(ML;;NW;;;ME)`: Mandatory Integrity Label requiring Medium IL or higher (blocks Low-IL/sandboxed processes)
 #[cfg(windows)]
-pub const PIPE_SDDL: &str = "D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;FRFW;;;IU)S:(ML;;NW;;;ME)";
+pub const PIPE_SDDL: &str =
+    "D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;GA;;;OW)(A;;0x0012019b;;;IU)S:(ML;;NW;;;ME)";
 
 #[cfg(windows)]
 fn build_pipe_security_descriptor(
@@ -127,13 +140,9 @@ pub fn bind_listener(endpoint: &str) -> Result<IpcListener> {
     #[cfg(windows)]
     let opts = {
         use interprocess::os::windows::local_socket::ListenerOptionsExt;
-        match build_pipe_security_descriptor() {
-            Ok(sd) => opts.security_descriptor(sd),
-            Err(e) => {
-                log::warn!("Could not build named pipe security descriptor: {}", e);
-                opts
-            }
-        }
+        // Fail closed: never bind a Windows named pipe with a weaker default DACL
+        let sd = build_pipe_security_descriptor()?;
+        opts.security_descriptor(sd)
     };
 
     let inner = opts.create_sync()?;
@@ -154,9 +163,13 @@ pub fn is_authorized_client_exe(daemon_exe: &Path, client_exe: &Path) -> bool {
     };
 
     #[cfg(windows)]
-    let same_dir = daemon_dir
-        .to_string_lossy()
-        .eq_ignore_ascii_case(&client_dir.to_string_lossy());
+    let same_dir = {
+        let d = daemon_dir.to_string_lossy();
+        let c = client_dir.to_string_lossy();
+        let d_norm = d.strip_prefix(r"\\?\").unwrap_or(&d);
+        let c_norm = c.strip_prefix(r"\\?\").unwrap_or(&c);
+        d_norm.eq_ignore_ascii_case(c_norm)
+    };
     #[cfg(not(windows))]
     let same_dir = daemon_dir == client_dir;
 
@@ -216,22 +229,31 @@ pub fn peer_executable_path(stream: &Stream) -> std::io::Result<PathBuf> {
     Ok(PathBuf::from(OsString::from_wide(&buf)))
 }
 
-/// Handles a single accepted client stream by reading one JSON-line request and writing one JSON-line response.
+/// Handles a single accepted client stream by reading one bounded JSON-line request and writing one JSON-line response.
 pub fn handle_connection<F>(stream: Stream, handler: F) -> Result<()>
 where
     F: FnOnce(Request) -> Response,
 {
     let mut reader = BufReader::new(stream);
     let mut line = String::new();
-    reader.read_line(&mut line)?;
-    if line.trim().is_empty() {
+    let bytes_read = reader
+        .by_ref()
+        .take(MAX_IPC_REQUEST_BYTES + 1)
+        .read_line(&mut line)?;
+    if bytes_read == 0 || line.trim().is_empty() {
         return Ok(());
     }
-    let response = match serde_json::from_str::<Request>(line.trim()) {
-        Ok(req) => handler(req),
-        Err(e) => Response::Error {
-            message: format!("Invalid request: {}", e),
-        },
+    let response = if bytes_read as u64 > MAX_IPC_REQUEST_BYTES || !line.ends_with('\n') {
+        Response::Error {
+            message: "IPC request exceeded maximum allowed size".to_string(),
+        }
+    } else {
+        match serde_json::from_str::<Request>(line.trim()) {
+            Ok(req) => handler(req),
+            Err(e) => Response::Error {
+                message: format!("Invalid request: {}", e),
+            },
+        }
     };
     let mut payload = serde_json::to_string(&response)?;
     payload.push('\n');

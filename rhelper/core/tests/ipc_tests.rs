@@ -51,6 +51,10 @@ fn test_is_authorized_client_exe() {
         ));
         assert!(is_authorized_client_exe(
             daemon,
+            Path::new(r"\\?\C:\Program Files\RHelper\rhelper-win.exe")
+        ));
+        assert!(is_authorized_client_exe(
+            daemon,
             Path::new(r"C:\Program Files\RHelper\rhelper-daemon.exe")
         ));
         // Wrong directory

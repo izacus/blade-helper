@@ -70,32 +70,44 @@ impl PowerMonitor {
                         "Power monitor active (event-driven via GUID_ACDC_POWER_SOURCE + suspend/resume; zero idle polling)"
                     );
                     let worker = thread::spawn(move || {
-                        // Initial check on startup
-                        on_event(PowerEventKind::PowerSourceChanged);
                         while let Ok(sig) = rx.recv() {
                             match sig {
                                 MonitorSignal::Shutdown => break,
                                 MonitorSignal::Event(mut kind) => {
-                                    // Coalesce burst events; give USB/EC extra time to settle after resume/hibernate
-                                    let settle_ms = match kind {
-                                        PowerEventKind::SystemResumed => 1000,
-                                        PowerEventKind::PowerSourceChanged => 250,
-                                    };
-                                    thread::sleep(Duration::from_millis(settle_ms));
+                                    // Interruptible coalesce window: give USB/EC extra time to settle after resume/hibernate
+                                    let mut deadline = std::time::Instant::now()
+                                        + Duration::from_millis(match kind {
+                                            PowerEventKind::SystemResumed => 1000,
+                                            PowerEventKind::PowerSourceChanged => 250,
+                                        });
                                     let mut stop = false;
-                                    while let Ok(extra) = rx.try_recv() {
-                                        match extra {
-                                            MonitorSignal::Shutdown => {
+                                    loop {
+                                        let now = std::time::Instant::now();
+                                        if now >= deadline {
+                                            break;
+                                        }
+                                        match rx.recv_timeout(deadline - now) {
+                                            Ok(MonitorSignal::Shutdown) => {
                                                 stop = true;
                                                 break;
                                             }
-                                            MonitorSignal::Event(PowerEventKind::SystemResumed) => {
-                                                // Promote to SystemResumed if resume arrived in the same burst
-                                                kind = PowerEventKind::SystemResumed;
+                                            Ok(MonitorSignal::Event(
+                                                PowerEventKind::SystemResumed,
+                                            )) => {
+                                                if kind != PowerEventKind::SystemResumed {
+                                                    kind = PowerEventKind::SystemResumed;
+                                                    deadline = std::time::Instant::now()
+                                                        + Duration::from_millis(1000);
+                                                }
                                             }
-                                            MonitorSignal::Event(
+                                            Ok(MonitorSignal::Event(
                                                 PowerEventKind::PowerSourceChanged,
-                                            ) => {}
+                                            )) => {}
+                                            Err(mpsc::RecvTimeoutError::Timeout) => break,
+                                            Err(mpsc::RecvTimeoutError::Disconnected) => {
+                                                stop = true;
+                                                break;
+                                            }
                                         }
                                     }
                                     if stop || shutdown.load(Ordering::Relaxed) {
@@ -179,9 +191,11 @@ impl Drop for PowerMonitor {
 #[cfg(windows)]
 mod win {
     use super::{classify_power_event, MonitorSignal};
+    use log::warn;
     use std::ffi::c_void;
     use std::ptr;
     use std::sync::mpsc::Sender;
+    use std::sync::Mutex;
     use windows_sys::Win32::Foundation::{ERROR_SUCCESS, HANDLE};
     use windows_sys::Win32::System::Power::{
         PowerRegisterSuspendResumeNotification, PowerSettingRegisterNotification,
@@ -194,8 +208,10 @@ mod win {
     pub struct RegistrationGuard {
         power_handle: HPOWERNOTIFY,
         suspend_handle: HPOWERNOTIFY,
-        // Boxed sender kept alive until handles are unregistered in Drop
-        _ctx: *mut Sender<MonitorSignal>,
+        // Heap-allocated parameter block kept alive across the entire registration
+        _params: Box<DEVICE_NOTIFY_SUBSCRIBE_PARAMETERS>,
+        // Mutex-wrapped sender is Sync so concurrent OS thread-pool callbacks are sound
+        _ctx: *mut Mutex<Sender<MonitorSignal>>,
     }
 
     // RegistrationGuard is only moved to the owning PowerMonitor thread and dropped once.
@@ -203,16 +219,24 @@ mod win {
 
     impl Drop for RegistrationGuard {
         fn drop(&mut self) {
+            let mut all_unregistered = true;
             unsafe {
                 if self.power_handle != 0 {
-                    PowerSettingUnregisterNotification(self.power_handle);
+                    if PowerSettingUnregisterNotification(self.power_handle) != ERROR_SUCCESS {
+                        all_unregistered = false;
+                    }
                     self.power_handle = 0;
                 }
                 if self.suspend_handle != 0 {
-                    PowerUnregisterSuspendResumeNotification(self.suspend_handle);
+                    if PowerUnregisterSuspendResumeNotification(self.suspend_handle)
+                        != ERROR_SUCCESS
+                    {
+                        all_unregistered = false;
+                    }
                     self.suspend_handle = 0;
                 }
-                if !self._ctx.is_null() {
+                // Only free context if all OS callbacks were successfully unregistered (avoids UAF)
+                if all_unregistered && !self._ctx.is_null() {
                     drop(Box::from_raw(self._ctx));
                     self._ctx = ptr::null_mut();
                 }
@@ -227,8 +251,10 @@ mod win {
     ) -> u32 {
         if !context.is_null() {
             if let Some(kind) = classify_power_event(event_type) {
-                let tx = &*(context as *const Sender<MonitorSignal>);
-                let _ = tx.send(MonitorSignal::Event(kind));
+                let tx_lock = &*(context as *const Mutex<Sender<MonitorSignal>>);
+                if let Ok(tx) = tx_lock.lock() {
+                    let _ = tx.send(MonitorSignal::Event(kind));
+                }
             }
         }
         ERROR_SUCCESS
@@ -237,18 +263,18 @@ mod win {
     pub fn register_notifications(
         tx: Sender<MonitorSignal>,
     ) -> Result<RegistrationGuard, std::io::Error> {
-        let ctx_ptr = Box::into_raw(Box::new(tx));
-        let mut params = DEVICE_NOTIFY_SUBSCRIBE_PARAMETERS {
+        let ctx_ptr = Box::into_raw(Box::new(Mutex::new(tx)));
+        let mut params = Box::new(DEVICE_NOTIFY_SUBSCRIBE_PARAMETERS {
             Callback: Some(power_callback),
             Context: ctx_ptr.cast(),
-        };
+        });
 
         let mut power_handle: HPOWERNOTIFY = 0;
         let status = unsafe {
             PowerSettingRegisterNotification(
                 &GUID_ACDC_POWER_SOURCE,
                 DEVICE_NOTIFY_CALLBACK,
-                (&mut params as *mut DEVICE_NOTIFY_SUBSCRIBE_PARAMETERS).cast(),
+                (&mut *params as *mut DEVICE_NOTIFY_SUBSCRIBE_PARAMETERS).cast(),
                 &mut power_handle as *mut HPOWERNOTIFY as *mut HANDLE,
             )
         };
@@ -263,18 +289,22 @@ mod win {
         let suspend_status = unsafe {
             PowerRegisterSuspendResumeNotification(
                 DEVICE_NOTIFY_CALLBACK,
-                (&mut params as *mut DEVICE_NOTIFY_SUBSCRIBE_PARAMETERS).cast(),
+                (&mut *params as *mut DEVICE_NOTIFY_SUBSCRIBE_PARAMETERS).cast(),
                 &mut suspend_handle as *mut HPOWERNOTIFY as *mut HANDLE,
             )
         };
         if suspend_status != ERROR_SUCCESS {
-            // Non-fatal: GUID_ACDC_POWER_SOURCE still works even if suspend registration fails
+            warn!(
+                "Failed to register Windows suspend/resume notifications ({}); AC/Battery events remain active",
+                suspend_status
+            );
             suspend_handle = 0;
         }
 
         Ok(RegistrationGuard {
             power_handle,
             suspend_handle,
+            _params: params,
             _ctx: ctx_ptr,
         })
     }

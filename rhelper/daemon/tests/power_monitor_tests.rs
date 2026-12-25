@@ -41,8 +41,8 @@ fn test_windows_power_monitor_registers_event_driven_and_stops_cleanly() {
         "Windows power monitor should use event-driven GUID_ACDC_POWER_SOURCE notifications"
     );
 
-    // Wait briefly for the initial startup check to run
-    std::thread::sleep(Duration::from_millis(100));
+    // Wait briefly for the initial Windows GUID_ACDC_POWER_SOURCE callback + 250ms coalesce
+    std::thread::sleep(Duration::from_millis(450));
     assert!(calls.load(Ordering::SeqCst) >= 1);
 
     shutdown.store(true, Ordering::SeqCst);

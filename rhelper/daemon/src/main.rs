@@ -127,6 +127,9 @@ fn install_ctrl_handler(shutdown: Arc<AtomicBool>) {
 }
 
 pub(crate) fn run_daemon_loop(shutdown: Arc<AtomicBool>) {
+    if let Err(e) = DaemonConfig::ensure_restricted_dir() {
+        warn!("Could not secure daemon config directory on startup: {}", e);
+    }
     let config = DaemonConfig::load();
     let poll_ms = config.poll_interval_ms.max(500);
     let controller = Arc::new(Mutex::new(DeviceController::new(config)));
@@ -156,7 +159,21 @@ pub(crate) fn run_daemon_loop(shutdown: Arc<AtomicBool>) {
     };
 
     #[cfg(windows)]
-    let daemon_exe = std::env::current_exe().ok();
+    let daemon_exe = match std::env::current_exe() {
+        Ok(p) => p,
+        Err(e) => {
+            error!(
+                "Cannot determine daemon executable path ({}); refusing to serve IPC",
+                e
+            );
+            shutdown.store(true, Ordering::SeqCst);
+            power_monitor.stop();
+            return;
+        }
+    };
+
+    const MAX_CONCURRENT_IPC: usize = 8;
+    let active_ipc = Arc::new(std::sync::atomic::AtomicUsize::new(0));
 
     while !shutdown.load(Ordering::Relaxed) {
         match listener.accept() {
@@ -165,35 +182,42 @@ pub(crate) fn run_daemon_loop(shutdown: Arc<AtomicBool>) {
                     break;
                 }
                 #[cfg(windows)]
-                if let Some(ref daemon_path) = daemon_exe {
-                    match ipc::peer_executable_path(&stream) {
-                        Ok(client_path)
-                            if ipc::is_authorized_client_exe(daemon_path, &client_path) => {}
-                        Ok(client_path) => {
-                            warn!(
-                                "Rejected unauthorized IPC client: {}",
-                                client_path.display()
-                            );
-                            continue;
-                        }
-                        Err(e) => {
-                            warn!(
-                                "Rejected IPC client (could not identify peer process): {}",
-                                e
-                            );
-                            continue;
-                        }
+                match ipc::peer_executable_path(&stream) {
+                    Ok(client_path) if ipc::is_authorized_client_exe(&daemon_exe, &client_path) => {
+                    }
+                    Ok(client_path) => {
+                        warn!(
+                            "Rejected unauthorized IPC client: {}",
+                            client_path.display()
+                        );
+                        continue;
+                    }
+                    Err(e) => {
+                        warn!(
+                            "Rejected IPC client (could not identify peer process): {}",
+                            e
+                        );
+                        continue;
                     }
                 }
-                let ctrl = controller.clone();
-                if let Err(e) = ipc::handle_connection(stream, |req| match ctrl.lock() {
-                    Ok(mut c) => c.handle_request(req),
-                    Err(_) => rhelper_core::Response::Error {
-                        message: "Daemon lock poisoned".to_string(),
-                    },
-                }) {
-                    warn!("IPC connection error: {}", e);
+                if active_ipc.load(Ordering::Relaxed) >= MAX_CONCURRENT_IPC {
+                    warn!("Dropping IPC connection: too many concurrent clients");
+                    continue;
                 }
+                active_ipc.fetch_add(1, Ordering::SeqCst);
+                let active_guard = active_ipc.clone();
+                let ctrl = controller.clone();
+                std::thread::spawn(move || {
+                    if let Err(e) = ipc::handle_connection(stream, |req| match ctrl.lock() {
+                        Ok(mut c) => c.handle_request(req),
+                        Err(_) => rhelper_core::Response::Error {
+                            message: "Daemon lock poisoned".to_string(),
+                        },
+                    }) {
+                        warn!("IPC connection error: {}", e);
+                    }
+                    active_guard.fetch_sub(1, Ordering::SeqCst);
+                });
             }
             Err(e) => {
                 warn!("IPC accept error: {}", e);
