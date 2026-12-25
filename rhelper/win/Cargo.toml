@@ -30,3 +30,4 @@ windows-sys = { version = "0.101", features = [
 
 [target.'cfg(windows)'.build-dependencies]
 slint-build = "1.19"
+winresource = "0.1"
