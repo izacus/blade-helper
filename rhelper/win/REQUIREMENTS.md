@@ -61,6 +61,7 @@ All sections and individual controls are strictly capability-gated from the devi
    - Native Fluent slider (50–80% in 5% steps, with the rightmost notch at 100% disabling battery health; keyboard-accessible via `Left`/`Right` arrows).
    - Compact `100%` button at the right edge of the slider that toggles one-time 100% charge.
    - Gray status caption underneath reading `"One-time charge 100%"` whenever one-time charge is enabled.
+   - Right-aligned live charging/draining wattage readout (`+XX.X W` / `-XX.X W`, read via Windows ACPI `CallNtPowerInformation(SystemBatteryState)` with zero USB traffic), polled only while the popup is visible (at most once per second; currently 2.5s).
 4. **Laptop Keyboard** *(shown when supported)*:
    - Keyboard backlight brightness slider (0–100%) and right-aligned `FN-Lock` (`F1–F12` vs. `Media`) pill toggle.
 5. **Lighting** *(separate section, shown when lid logo is supported)*:

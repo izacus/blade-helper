@@ -308,6 +308,7 @@ export component MainWindow inherits Window {
     in-out property <bool> battery-care-enabled: false;
     in-out property <int> battery-charge-limit: 80;
     in-out property <bool> one-time-charge: false;
+    in property <string> battery-power-text: "";
 
     // Keyboard & lighting
     in-out property <int> keyboard-brightness: 128;
@@ -643,6 +644,7 @@ export component MainWindow inherits Window {
                         SectionHeader {
                             icon-commands: "M 12 3 L 5 6 V 12 C 5 16.5 8 20 12 21 C 16 20 19 16.5 19 12 V 6 Z M 9 12 L 11 14 L 15 10";
                             title: "Battery Charge Limit: " + (root.battery-care-enabled ? (root.battery-charge-limit + "%") : "Off (100%)");
+                            right-text: root.battery-power-text;
                         }
 
                         HorizontalLayout {
