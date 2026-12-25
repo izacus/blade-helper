@@ -3,8 +3,8 @@
     Builds release binaries for rhelper-daemon and rhelper-win and packages them into a Windows MSI installer.
 
 .DESCRIPTION
-    Requires WiX Toolset v4+ (`wix` CLI):
-        dotnet tool install --global wix
+    Requires WiX Toolset v5 (`wix` CLI):
+        dotnet tool install --global wix --version 5.0.2
     or:
         winget install FireGiant.WiX
 

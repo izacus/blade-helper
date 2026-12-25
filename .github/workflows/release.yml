@@ -47,8 +47,8 @@ jobs:
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-      - name: Install WiX Toolset v4
-        run: dotnet tool install --global wix
+      - name: Install WiX Toolset v5
+        run: dotnet tool install --global wix --version 5.0.2
       - name: Build release binaries
         run: cargo build --release --package bhelper --package rhelper-daemon --package rhelper-win
       - name: Build Windows MSI installer
