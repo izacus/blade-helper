@@ -47,6 +47,7 @@ fn test_blade14_2025_shows_all_sections_and_modes() {
     assert!(caps.has_battery_section);
     assert!(caps.has_battery_saver_mode);
     assert!(caps.has_battery_balanced_mode);
+    assert!(!caps.battery_uses_shared_modes);
     assert!(caps.has_fan_section);
     assert!(caps.has_battery_care_section);
     assert!(caps.has_keyboard_section);
@@ -68,10 +69,12 @@ fn test_blade14_2023_hides_unsupported_sections_and_modes() {
     assert!(caps.has_balanced_mode);
     assert!(!caps.has_performance_mode);
     assert!(caps.has_custom_mode);
-    // No battery perf modes, no lid logo, no fn-key-row
-    assert!(!caps.has_battery_section);
+    // No dedicated battery-only perf modes -> On Battery mirrors shared AC modes
+    assert!(caps.has_battery_section);
+    assert!(caps.battery_uses_shared_modes);
     assert!(!caps.has_battery_saver_mode);
     assert!(!caps.has_battery_balanced_mode);
+    // No lid logo, no fn-key-row
     assert!(!caps.has_lighting_section);
     assert!(!caps.has_fn_key_row);
     // Keyboard section still shown because kbd-backlight is supported
@@ -121,7 +124,11 @@ fn test_no_empty_sections_for_any_supported_descriptor() {
             );
         }
         if caps.has_battery_section {
-            assert!(caps.has_battery_saver_mode || caps.has_battery_balanced_mode);
+            assert!(
+                caps.has_battery_saver_mode
+                    || caps.has_battery_balanced_mode
+                    || (caps.battery_uses_shared_modes && caps.has_plugged_in_section)
+            );
         }
         if caps.has_keyboard_section {
             assert!(caps.has_kbd_backlight || caps.has_fn_key_row);

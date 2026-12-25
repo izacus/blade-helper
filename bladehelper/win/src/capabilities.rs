@@ -14,6 +14,9 @@ pub struct UiCapabilities {
     pub has_battery_section: bool,
     pub has_battery_saver_mode: bool,
     pub has_battery_balanced_mode: bool,
+    /// True when the device has no dedicated battery-only modes (e.g., 2019/2023/2024 Blades),
+    /// so the On Battery section mirrors the shared AC performance profiles.
+    pub battery_uses_shared_modes: bool,
     pub has_fan_section: bool,
     pub has_battery_care_section: bool,
     pub has_keyboard_section: bool,
@@ -38,7 +41,9 @@ impl UiCapabilities {
 
         let has_battery_saver_mode = has_perf && has_mode(PerfMode::BatterySaver);
         let has_battery_balanced_mode = has_perf && has_mode(PerfMode::BatteryBalanced);
-        let has_battery_section = has_battery_saver_mode || has_battery_balanced_mode;
+        let has_dedicated_battery_modes = has_battery_saver_mode || has_battery_balanced_mode;
+        let battery_uses_shared_modes = has_plugged_in_section && !has_dedicated_battery_modes;
+        let has_battery_section = has_dedicated_battery_modes || battery_uses_shared_modes;
 
         let has_fan_section = has_feature(feature::FAN);
         let has_battery_care_section = has_feature(feature::BATTERYCARE);
@@ -58,6 +63,7 @@ impl UiCapabilities {
             has_battery_section,
             has_battery_saver_mode,
             has_battery_balanced_mode,
+            battery_uses_shared_modes,
             has_fan_section,
             has_battery_care_section,
             has_keyboard_section,

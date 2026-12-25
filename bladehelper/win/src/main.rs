@@ -483,17 +483,11 @@ mod app {
     }
 
     fn battery_index_to_perf_mode(idx: i32) -> PerfMode {
-        match idx {
-            1 => PerfMode::BatteryBalanced,
-            _ => PerfMode::BatterySaver,
-        }
+        index_to_perf_mode(idx)
     }
 
     fn perf_mode_to_battery_index(mode: PerfMode) -> i32 {
-        match mode {
-            PerfMode::BatteryBalanced => 1,
-            _ => 0,
-        }
+        perf_mode_to_index(mode)
     }
 
     fn perf_mode_label(mode: PerfMode) -> &'static str {
@@ -535,6 +529,7 @@ mod app {
         ui.set_has_battery_section(caps.has_battery_section);
         ui.set_has_battery_saver_mode(caps.has_battery_saver_mode);
         ui.set_has_battery_balanced_mode(caps.has_battery_balanced_mode);
+        ui.set_battery_uses_shared_modes(caps.battery_uses_shared_modes);
         ui.set_has_fan_section(caps.has_fan_section);
         ui.set_has_battery_care(caps.has_battery_care_section);
         ui.set_has_keyboard_section(caps.has_keyboard_section);
@@ -577,7 +572,15 @@ mod app {
 
         ui.set_auto_switch_power(snap.config.auto_switch_power_profile);
         ui.set_ac_profile_index(perf_mode_to_ac_index(snap.config.ac_perf_mode));
-        ui.set_battery_profile_index(perf_mode_to_battery_index(snap.config.battery_perf_mode));
+        let effective_bat_pref = if snap
+            .supported_perf_modes
+            .contains(&snap.config.battery_perf_mode)
+        {
+            snap.config.battery_perf_mode
+        } else {
+            snap.exit_perf_mode_battery
+        };
+        ui.set_battery_profile_index(perf_mode_to_battery_index(effective_bat_pref));
         ui.set_disable_lid_logo_on_battery(snap.config.disable_lid_logo_on_battery);
 
         if let Some(care) = snap.battery_care {
