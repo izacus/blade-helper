@@ -63,7 +63,7 @@ All sections and individual controls are strictly capability-gated from the devi
    - Gray status caption underneath reading `"One-time charge 100%"` whenever one-time charge is enabled.
    - Right-aligned live charging/draining wattage readout (`+XX.X W` / `-XX.X W`, read via Windows ACPI `CallNtPowerInformation(SystemBatteryState)` with zero USB traffic), hidden when unavailable and polled only while the popup is visible (at most once per second; currently 2.5s).
 4. **Laptop Keyboard** *(shown when supported)*:
-   - Keyboard backlight brightness slider (0–100%) and right-aligned `FN-Lock` (`F1–F12` vs. `Media`) pill toggle.
+   - Keyboard backlight brightness slider (0–100%), right-aligned `FN-Lock` (`F1–F12` vs. `Media`) pill toggle, and a `"Windows Dynamic Lighting ↗"` shortcut link opening `ms-settings:personalization-lighting`.
 5. **Lighting** *(separate section, shown when lid logo is supported)*:
    - Lid Logo mode pills (`Off`, `Static`, `Breathing`) and a `"Disable lid light on battery"` checkbox that automatically turns off the lid light on battery and restores its previous mode when plugged back in.
 

@@ -33,10 +33,11 @@ mod app {
         CreateEventW, CreateMutexW, GetCurrentProcessId, OpenEventW, SetEvent, WaitForSingleObject,
         EVENT_MODIFY_STATE,
     };
+    use windows_sys::Win32::UI::Shell::ShellExecuteW;
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         FindWindowW, GetCursorPos, GetForegroundWindow, GetWindowRect, GetWindowThreadProcessId,
         SetForegroundWindow, SetWindowPos, SystemParametersInfoW, SPI_GETWORKAREA, SWP_NOACTIVATE,
-        SWP_NOSIZE, SWP_NOZORDER,
+        SWP_NOSIZE, SWP_NOZORDER, SW_SHOWNORMAL,
     };
 
     const SINGLE_INSTANCE_MUTEX: &str = "Local\\RHelperWinSingleInstance\0";
@@ -587,6 +588,32 @@ mod app {
                     };
                     send_and_update(&w, Request::UpdateConfig { config });
                 }
+            });
+        }
+        {
+            let weak = ui.as_weak();
+            let shown_dl = shown_at.clone();
+            let focused_dl = ever_focused.clone();
+            ui.on_open_dynamic_lighting(move || {
+                let op: Vec<u16> = "open\0".encode_utf16().collect();
+                let uri: Vec<u16> = "ms-settings:personalization-lighting\0"
+                    .encode_utf16()
+                    .collect();
+                unsafe {
+                    ShellExecuteW(
+                        std::ptr::null_mut(),
+                        op.as_ptr(),
+                        uri.as_ptr(),
+                        std::ptr::null(),
+                        std::ptr::null(),
+                        SW_SHOWNORMAL,
+                    );
+                }
+                if let Some(w) = weak.upgrade() {
+                    let _ = w.hide();
+                }
+                shown_dl.set(None);
+                focused_dl.set(false);
             });
         }
 
