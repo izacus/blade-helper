@@ -55,8 +55,17 @@ impl ThermalZone {
 pub enum PerfMode {
     Balanced = 0,
     Performance = 2,
+    BatterySaver = 3,
     Custom = 4,
     Silent = 5,
+    BatteryBalanced = 6,
+}
+
+impl PerfMode {
+    /// Returns true if manual fan speed control is allowed in this performance mode.
+    pub const fn allows_manual_fan(self) -> bool {
+        matches!(self, Self::Balanced | Self::BatteryBalanced)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, EnumIter, ValueEnum)]
@@ -232,7 +241,7 @@ impl std::fmt::Display for Rgb {
 }
 
 impl_try_from_u8!(GpuBoost { 0 => Low, 1 => Medium, 2 => High });
-impl_try_from_u8!(PerfMode { 0 => Balanced, 2 => Performance, 4 => Custom, 5 => Silent });
+impl_try_from_u8!(PerfMode { 0 => Balanced, 2 => Performance, 3 => BatterySaver, 4 => Custom, 5 => Silent, 6 => BatteryBalanced });
 impl_try_from_u8!(FanMode { 0 => Auto, 1 => Manual });
 impl_try_from_u8!(CpuBoost { 0 => Low, 1 => Medium, 2 => High, 3 => Boost, 4 => Overclock });
 impl_try_from_u8!(LightsAlwaysOn { 0 => Disable, 3 => Enable });
@@ -261,9 +270,18 @@ mod tests {
     fn test_perf_mode_try_from() {
         assert_eq!(PerfMode::try_from(0).unwrap(), PerfMode::Balanced);
         assert_eq!(PerfMode::try_from(2).unwrap(), PerfMode::Performance);
+        assert_eq!(PerfMode::try_from(3).unwrap(), PerfMode::BatterySaver);
         assert_eq!(PerfMode::try_from(4).unwrap(), PerfMode::Custom);
         assert_eq!(PerfMode::try_from(5).unwrap(), PerfMode::Silent);
+        assert_eq!(PerfMode::try_from(6).unwrap(), PerfMode::BatteryBalanced);
         assert!(PerfMode::try_from(99).is_err());
+
+        assert!(PerfMode::Balanced.allows_manual_fan());
+        assert!(PerfMode::BatteryBalanced.allows_manual_fan());
+        assert!(!PerfMode::BatterySaver.allows_manual_fan());
+        assert!(!PerfMode::Performance.allows_manual_fan());
+        assert!(!PerfMode::Silent.allows_manual_fan());
+        assert!(!PerfMode::Custom.allows_manual_fan());
     }
 
     #[test]

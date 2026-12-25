@@ -38,7 +38,9 @@ pub fn print_status(device: &BladeDevice, state: &DeviceState) {
     if let Some(perf_mode) = state.perf_mode {
         let mode_color = match perf_mode {
             PerfMode::Silent => "Silent".green(),
+            PerfMode::BatterySaver => "BatterySaver".bright_green(),
             PerfMode::Balanced => "Balanced".yellow(),
+            PerfMode::BatteryBalanced => "BatteryBalanced".bright_yellow(),
             PerfMode::Performance => "Performance".magenta(),
             PerfMode::Custom => "Custom".red(),
         };

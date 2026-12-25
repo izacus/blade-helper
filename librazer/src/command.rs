@@ -56,11 +56,12 @@ fn send_command(device: &Device, command: u16, args: &[u8]) -> Result<Packet> {
 }
 
 fn set_perf_mode_internal(device: &Device, perf_mode: PerfMode, fan_mode: FanMode) -> Result<()> {
-    if (fan_mode == FanMode::Manual) && (perf_mode != PerfMode::Balanced) {
+    if (fan_mode == FanMode::Manual) && !perf_mode.allows_manual_fan() {
         return Err(RazerError::PreconditionFailed(format!(
-            "{:?} allowed only in {:?}",
+            "{:?} allowed only in {:?} or {:?}",
             fan_mode,
-            PerfMode::Balanced
+            PerfMode::Balanced,
+            PerfMode::BatteryBalanced
         )));
     }
 
@@ -165,13 +166,15 @@ fn validate_fan_rpm(rpm: u16, range: (u16, u16)) -> Result<()> {
 
 /// Sets the fan speed in RPM for a single fan zone (`FanZone::Zone1` = CPU, `FanZone::Zone2` = GPU).
 ///
-/// Requires Balanced performance mode with Manual fan mode.
+/// Requires Balanced or BatteryBalanced performance mode with Manual fan mode.
 pub fn set_fan_rpm_zone(device: &Device, fan_zone: FanZone, rpm: u16) -> Result<()> {
     validate_fan_rpm(rpm, device.info.fan_rpm_range)?;
-    if get_perf_mode(device)? != (PerfMode::Balanced, FanMode::Manual) {
+    let (perf_mode, fan_mode) = get_perf_mode(device)?;
+    if !perf_mode.allows_manual_fan() || fan_mode != FanMode::Manual {
         return Err(RazerError::PreconditionFailed(format!(
-            "Performance mode must be {:?} and fan mode must be {:?}",
+            "Performance mode must be {:?} or {:?} and fan mode must be {:?}",
             PerfMode::Balanced,
+            PerfMode::BatteryBalanced,
             FanMode::Manual
         )));
     }
@@ -187,13 +190,15 @@ pub fn set_fan_rpm_zone(device: &Device, fan_zone: FanZone, rpm: u16) -> Result<
 /// Sets the fan speed in RPM for all fan zones.
 ///
 /// Valid range is determined by [`Descriptor::fan_rpm_range`](crate::descriptor::Descriptor::fan_rpm_range).
-/// Requires Balanced performance mode with Manual fan mode.
+/// Requires Balanced or BatteryBalanced performance mode with Manual fan mode.
 pub fn set_fan_rpm(device: &Device, rpm: u16) -> Result<()> {
     validate_fan_rpm(rpm, device.info.fan_rpm_range)?;
-    if get_perf_mode(device)? != (PerfMode::Balanced, FanMode::Manual) {
+    let (perf_mode, fan_mode) = get_perf_mode(device)?;
+    if !perf_mode.allows_manual_fan() || fan_mode != FanMode::Manual {
         return Err(RazerError::PreconditionFailed(format!(
-            "Performance mode must be {:?} and fan mode must be {:?}",
+            "Performance mode must be {:?} or {:?} and fan mode must be {:?}",
             PerfMode::Balanced,
+            PerfMode::BatteryBalanced,
             FanMode::Manual
         )));
     }
@@ -309,15 +314,17 @@ pub fn set_one_time_charge(device: &Device, mode: OneTimeCharge) -> Result<()> {
     set_device_flags(device, updated)
 }
 
-/// Sets the fan mode to Auto or Manual. Requires Balanced performance mode.
+/// Sets the fan mode to Auto or Manual. Requires Balanced or BatteryBalanced performance mode.
 pub fn set_fan_mode(device: &Device, mode: FanMode) -> Result<()> {
-    if get_perf_mode(device)?.0 != PerfMode::Balanced {
+    let perf_mode = get_perf_mode(device)?.0;
+    if !perf_mode.allows_manual_fan() {
         return Err(RazerError::PreconditionFailed(format!(
-            "Performance mode must be {:?}",
-            PerfMode::Balanced
+            "Performance mode must be {:?} or {:?}",
+            PerfMode::Balanced,
+            PerfMode::BatteryBalanced
         )));
     }
-    set_perf_mode_internal(device, PerfMode::Balanced, mode)
+    set_perf_mode_internal(device, perf_mode, mode)
 }
 
 /// Sends a custom USB HID command to the device.

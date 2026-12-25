@@ -67,7 +67,7 @@ pub enum Commands {
 
 #[derive(Subcommand)]
 pub enum SetCommand {
-    /// Set performance mode (balanced, performance, silent, custom)
+    /// Set performance mode (balanced, performance, silent, custom, battery-saver, battery-balanced)
     Perf {
         #[arg(value_enum)]
         mode: PerfMode,
@@ -216,6 +216,26 @@ mod tests {
             Commands::Set {
                 setting: SetCommand::Perf {
                     mode: PerfMode::Performance
+                }
+            }
+        ));
+
+        let cli = Cli::try_parse_from(["bhelper", "set", "perf", "battery-saver"]).unwrap();
+        assert!(matches!(
+            cli.command,
+            Commands::Set {
+                setting: SetCommand::Perf {
+                    mode: PerfMode::BatterySaver
+                }
+            }
+        ));
+
+        let cli = Cli::try_parse_from(["bhelper", "set", "perf", "battery-balanced"]).unwrap();
+        assert!(matches!(
+            cli.command,
+            Commands::Set {
+                setting: SetCommand::Perf {
+                    mode: PerfMode::BatteryBalanced
                 }
             }
         ));
