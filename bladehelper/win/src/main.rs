@@ -404,14 +404,39 @@ mod app {
 
     /// Starts a native Win32 caption drag loop so Windows handles live Per-Monitor V2 DPI
     /// scaling smoothly when dragging across monitors with different scaling factors.
-    fn begin_native_window_drag() {
+    /// Returns `true` if the window actually moved (ignoring simple clicks on the header).
+    fn begin_native_window_drag() -> bool {
         let hwnd = find_own_bladehelper_hwnd();
         if hwnd.is_null() {
-            return;
+            return false;
         }
         unsafe {
+            let mut before = RECT {
+                left: 0,
+                top: 0,
+                right: 0,
+                bottom: 0,
+            };
+            let _ = GetWindowRect(hwnd, &mut before);
+            let mut pt = POINT { x: 0, y: 0 };
+            let lparam = if GetCursorPos(&mut pt) != 0 {
+                ((pt.y as i16 as u16 as usize) << 16) | (pt.x as i16 as u16 as usize)
+            } else {
+                0
+            } as isize;
             ReleaseCapture();
-            SendMessageW(hwnd, WM_NCLBUTTONDOWN, HTCAPTION as usize, 0);
+            SendMessageW(hwnd, WM_NCLBUTTONDOWN, HTCAPTION as usize, lparam);
+            let mut after = RECT {
+                left: 0,
+                top: 0,
+                right: 0,
+                bottom: 0,
+            };
+            if GetWindowRect(hwnd, &mut after) != 0 {
+                after.left != before.left || after.top != before.top
+            } else {
+                false
+            }
         }
     }
 
@@ -601,6 +626,14 @@ mod app {
         QueryDisplay {
             ui: Weak<MainWindow>,
         },
+        SetDisplayHz {
+            ui: Weak<MainWindow>,
+            hz: u32,
+        },
+        SetDisplayDrr {
+            ui: Weak<MainWindow>,
+            enable: bool,
+        },
     }
 
     static WORKER_TX: OnceLock<mpsc::Sender<WorkerCmd>> = OnceLock::new();
@@ -678,6 +711,32 @@ mod app {
                                 }
                             });
                         }
+                        WorkerCmd::SetDisplayHz { ui, hz } => {
+                            let err = set_internal_refresh_rate(hz).err();
+                            let disp = query_internal_display();
+                            let _ = slint::invoke_from_event_loop(move || {
+                                if let Some(w) = ui.upgrade() {
+                                    if let Some(e) = err {
+                                        warn!("Failed to set display refresh rate: {}", e);
+                                        w.set_status_message(SharedString::from(e));
+                                    }
+                                    apply_display_state_value(&w, &disp);
+                                }
+                            });
+                        }
+                        WorkerCmd::SetDisplayDrr { ui, enable } => {
+                            let err = set_internal_drr(enable).err();
+                            let disp = query_internal_display();
+                            let _ = slint::invoke_from_event_loop(move || {
+                                if let Some(w) = ui.upgrade() {
+                                    if let Some(e) = err {
+                                        warn!("Failed to toggle dynamic refresh rate: {}", e);
+                                        w.set_status_message(SharedString::from(e));
+                                    }
+                                    apply_display_state_value(&w, &disp);
+                                }
+                            });
+                        }
                     }
                 }
             });
@@ -707,45 +766,67 @@ mod app {
         let ui = MainWindow::new()?;
         let (_tray, tray_ids) = create_tray()?;
 
-        // Track when the popup was shown and whether it gained foreground focus
+        // Track when the popup was shown, whether it gained foreground focus, and
+        // create timers/hide_popup FIRST so every hide path (X, Escape, Alt+F4, links) stops timers!
         let shown_at: Rc<Cell<Option<Instant>>> = Rc::new(Cell::new(None));
         let ever_focused: Rc<Cell<bool>> = Rc::new(Cell::new(false));
+        let focus_timer = Rc::new(Timer::default());
+        let poll_timer = Rc::new(Timer::default());
+        let hidden_at: Rc<Cell<Option<Instant>>> = Rc::new(Cell::new(None));
 
-        // Clicking window close (X or Alt+F4) hides to tray instead of quitting
-        let ui_close = ui.as_weak();
-        let shown_close = shown_at.clone();
-        let focused_close = ever_focused.clone();
+        let hide_popup = {
+            let ui_weak = ui.as_weak();
+            let shown = shown_at.clone();
+            let focused = ever_focused.clone();
+            let hidden = hidden_at.clone();
+            let ft = focus_timer.clone();
+            let pt = poll_timer.clone();
+            Rc::new(move |record_auto_hide: bool| {
+                if let Some(w) = ui_weak.upgrade() {
+                    if w.window().is_visible() {
+                        let _ = w.hide();
+                    }
+                }
+                shown.set(None);
+                focused.set(false);
+                if record_auto_hide {
+                    hidden.set(Some(Instant::now()));
+                }
+                ft.stop();
+                pt.stop();
+            })
+        };
+
+        // Clicking window close (X or Alt+F4) hides to tray and stops all active timers
+        let hide_close = hide_popup.clone();
         ui.window().on_close_requested(move || {
-            if let Some(win) = ui_close.upgrade() {
-                let _ = win.hide();
-            }
-            shown_close.set(None);
-            focused_close.set(false);
+            hide_close(false);
             CloseRequestResponse::KeepWindowShown
         });
 
         {
-            let weak = ui.as_weak();
-            let shown_x = shown_at.clone();
-            let focused_x = ever_focused.clone();
+            let hide_x = hide_popup.clone();
             ui.on_close_clicked(move || {
-                if let Some(w) = weak.upgrade() {
-                    let _ = w.hide();
-                }
-                shown_x.set(None);
-                focused_x.set(false);
+                hide_x(false);
             });
         }
         {
             let weak = ui.as_weak();
             ui.on_start_drag(move || {
-                USER_DRAGGED.store(true, Ordering::Relaxed);
-                begin_native_window_drag();
+                let moved = begin_native_window_drag();
+                if moved {
+                    USER_DRAGGED.store(true, Ordering::Relaxed);
+                }
                 if let Some(w) = weak.upgrade() {
-                    apply_monitor_bounds(&w, false);
-                    Timer::single_shot(Duration::from_millis(20), || {
-                        clamp_window_to_work_area();
-                    });
+                    // Release Slint's internal TouchArea pressed grabber (WM_LBUTTONUP was consumed by Windows)
+                    w.window()
+                        .dispatch_event(slint::platform::WindowEvent::PointerExited);
+                    if moved {
+                        apply_monitor_bounds(&w, false);
+                        Timer::single_shot(Duration::from_millis(20), || {
+                            clamp_window_to_work_area();
+                        });
+                    }
                 }
             });
         }
@@ -949,7 +1030,7 @@ mod app {
             ui.on_disable_lid_logo_on_battery_toggled(move |disable| {
                 if let Some(w) = weak.upgrade() {
                     let config = DaemonConfig {
-                        auto_switch_power_profile: true,
+                        auto_switch_power_profile: w.get_auto_switch_power(),
                         ac_perf_mode: ac_index_to_perf_mode(w.get_ac_profile_index()),
                         battery_perf_mode: battery_index_to_perf_mode(
                             w.get_battery_profile_index(),
@@ -963,9 +1044,7 @@ mod app {
             });
         }
         {
-            let weak = ui.as_weak();
-            let shown_dl = shown_at.clone();
-            let focused_dl = ever_focused.clone();
+            let hide_dl = hide_popup.clone();
             ui.on_open_dynamic_lighting(move || {
                 let op: Vec<u16> = "open\0".encode_utf16().collect();
                 let uri: Vec<u16> = "ms-settings:personalization-lighting\0"
@@ -981,48 +1060,24 @@ mod app {
                         SW_SHOWNORMAL,
                     );
                 }
-                if let Some(w) = weak.upgrade() {
-                    let _ = w.hide();
-                }
-                shown_dl.set(None);
-                focused_dl.set(false);
+                hide_dl(false);
             });
         }
         {
             let weak = ui.as_weak();
             ui.on_display_refresh_rate_selected(move |hz| {
-                let ui = weak.clone();
-                std::thread::spawn(move || {
-                    let err = set_internal_refresh_rate(hz as u32).err();
-                    let disp = query_internal_display();
-                    let _ = slint::invoke_from_event_loop(move || {
-                        if let Some(w) = ui.upgrade() {
-                            if let Some(e) = err {
-                                warn!("Failed to set display refresh rate: {}", e);
-                                w.set_status_message(SharedString::from(e));
-                            }
-                            apply_display_state_value(&w, &disp);
-                        }
-                    });
+                let _ = worker_tx().send(WorkerCmd::SetDisplayHz {
+                    ui: weak.clone(),
+                    hz: hz as u32,
                 });
             });
         }
         {
             let weak = ui.as_weak();
             ui.on_display_drr_toggled(move |enable| {
-                let ui = weak.clone();
-                std::thread::spawn(move || {
-                    let err = set_internal_drr(enable).err();
-                    let disp = query_internal_display();
-                    let _ = slint::invoke_from_event_loop(move || {
-                        if let Some(w) = ui.upgrade() {
-                            if let Some(e) = err {
-                                warn!("Failed to toggle dynamic refresh rate: {}", e);
-                                w.set_status_message(SharedString::from(e));
-                            }
-                            apply_display_state_value(&w, &disp);
-                        }
-                    });
+                let _ = worker_tx().send(WorkerCmd::SetDisplayDrr {
+                    ui: weak.clone(),
+                    enable,
                 });
             });
         }
@@ -1030,34 +1085,6 @@ mod app {
         // Re-enable daemon control if it was paused on a previous UI Exit, and fetch initial state
         send_and_update(&ui, Request::ResumeControl);
         apply_display_state(&ui);
-
-        // Timers run ONLY while popup is visible (zero CPU wakeups when hidden in tray!)
-        let focus_timer = Rc::new(Timer::default());
-        let poll_timer = Rc::new(Timer::default());
-        let hidden_at: Rc<Cell<Option<Instant>>> = Rc::new(Cell::new(None));
-
-        let hide_popup = {
-            let ui_weak = ui.as_weak();
-            let shown = shown_at.clone();
-            let focused = ever_focused.clone();
-            let hidden = hidden_at.clone();
-            let ft = focus_timer.clone();
-            let pt = poll_timer.clone();
-            Rc::new(move |record_auto_hide: bool| {
-                if let Some(w) = ui_weak.upgrade() {
-                    if w.window().is_visible() {
-                        let _ = w.hide();
-                    }
-                }
-                shown.set(None);
-                focused.set(false);
-                if record_auto_hide {
-                    hidden.set(Some(Instant::now()));
-                }
-                ft.stop();
-                pt.stop();
-            })
-        };
 
         let show_popup = {
             let ui_weak = ui.as_weak();

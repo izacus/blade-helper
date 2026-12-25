@@ -267,6 +267,7 @@ component SectionHeader inherits HorizontalLayout {
             font-weight: 700;
             color: Theme.fg;
             vertical-alignment: center;
+            overflow: elide;
         }
     }
 
@@ -458,7 +459,7 @@ export component MainWindow inherits Window {
     in property <length> max-window-width: 436px;
     in property <length> max-window-height: 2000px;
     width: Math.min(436px, root.max-window-width);
-    height: Math.min(header.preferred-height + cards.preferred-height + 33px, root.max-window-height);
+    height: Math.min(header.preferred-height + cards.preferred-height + 35px, root.max-window-height);
 
     // Connection & device metadata
     in property <bool> connected: false;
@@ -609,11 +610,13 @@ export component MainWindow inherits Window {
                                     font-size: 13px;
                                     font-weight: 700;
                                     color: Theme.fg;
+                                    overflow: elide;
                                 }
                                 if root.device-subtitle != "": Text {
                                     text: root.device-subtitle;
                                     font-size: 11px;
                                     color: Theme.fg-subtle;
+                                    overflow: elide;
                                 }
                             }
                         }
@@ -1110,6 +1113,9 @@ export component MainWindow inherits Window {
                             text: "Dynamic refresh rate";
                             checked <=> root.display-drr-enabled;
                             toggled => {
+                                if (!root.display-drr-enabled) {
+                                    root.display-current-hz = root.display-max-hz;
+                                }
                                 root.display-drr-toggled(root.display-drr-enabled);
                             }
                         }
