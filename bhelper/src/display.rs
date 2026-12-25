@@ -108,6 +108,10 @@ pub fn print_status(device: &BladeDevice, state: &DeviceState) {
         println!("{} {}", "One-Time Charge:".dimmed(), colored_status);
     }
 
+    if let Some(source) = state.power_source {
+        println!("{} {}", "Power Source:".dimmed(), source.to_string().cyan());
+    }
+
     if let Some(lights) = state.lights_always_on {
         println!("{} {:?}", "Lights On:".dimmed(), lights);
     }

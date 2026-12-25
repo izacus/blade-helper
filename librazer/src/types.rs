@@ -199,6 +199,37 @@ pub enum FnKeyMode {
     Multimedia = 0x01,
 }
 
+/// Detected power source / charger type reported by `0x078c`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum PowerSource {
+    /// Running on battery (`0x00`)
+    Battery,
+    /// Connected to USB-C PD charger (`0x04`)
+    UsbC,
+    /// Other or unmapped charger code (e.g. barrel AC adapter)
+    Other(u8),
+}
+
+impl From<u8> for PowerSource {
+    fn from(value: u8) -> Self {
+        match value {
+            0x00 => Self::Battery,
+            0x04 => Self::UsbC,
+            other => Self::Other(other),
+        }
+    }
+}
+
+impl std::fmt::Display for PowerSource {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Battery => write!(f, "Battery"),
+            Self::UsbC => write!(f, "USB-C"),
+            Self::Other(code) => write!(f, "Other (0x{:02x})", code),
+        }
+    }
+}
+
 /// 24-bit RGB color value for keyboard lighting.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Rgb {
@@ -401,5 +432,15 @@ mod tests {
         assert_eq!(FnKeyMode::try_from(0x00).unwrap(), FnKeyMode::Function);
         assert_eq!(FnKeyMode::try_from(0x01).unwrap(), FnKeyMode::Multimedia);
         assert!(FnKeyMode::try_from(0x02).is_err());
+    }
+
+    #[test]
+    fn test_power_source_from() {
+        assert_eq!(PowerSource::from(0x00), PowerSource::Battery);
+        assert_eq!(PowerSource::from(0x04), PowerSource::UsbC);
+        assert_eq!(PowerSource::from(0x01), PowerSource::Other(0x01));
+        assert_eq!(PowerSource::Battery.to_string(), "Battery");
+        assert_eq!(PowerSource::UsbC.to_string(), "USB-C");
+        assert_eq!(PowerSource::Other(0x02).to_string(), "Other (0x02)");
     }
 }

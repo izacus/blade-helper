@@ -200,6 +200,8 @@ pub enum SettingName {
     BatteryCare,
     /// One-time full charge override
     OneTimeCharge,
+    /// Power source / charger type
+    Charger,
     /// Lights always on mode
     LightsAlwaysOn,
 }
@@ -319,6 +321,14 @@ mod tests {
             cli.command,
             Commands::Get {
                 setting: SettingName::FnKey
+            }
+        ));
+
+        let cli = Cli::try_parse_from(["bhelper", "get", "charger"]).unwrap();
+        assert!(matches!(
+            cli.command,
+            Commands::Get {
+                setting: SettingName::Charger
             }
         ));
     }

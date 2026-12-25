@@ -76,6 +76,7 @@ fn cmd_get(setting: SettingName, json: bool) -> Result<()> {
         SettingName::Logo => ("Logo Mode", Setting::LogoMode),
         SettingName::BatteryCare => ("Battery Care", Setting::BatteryCare),
         SettingName::OneTimeCharge => ("One-Time Charge", Setting::OneTimeCharge),
+        SettingName::Charger => ("Power Source", Setting::Charger),
         SettingName::LightsAlwaysOn => ("Lights Always On", Setting::LightsAlwaysOn),
     };
 

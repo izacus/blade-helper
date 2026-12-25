@@ -108,8 +108,9 @@ impl Packet {
 
         if self.remaining_packets != report.remaining_packets
             && (self.command_class, self.command_id) != (0x07, 0x92) /* 0x0792 (bho) has special handling */
-            && (self.command_class, self.command_id) != (0x07, 0x8f)
-        /* 0x078f max fan speed mode has special handling */
+            && (self.command_class, self.command_id) != (0x07, 0x8f) /* 0x078f flags register has special handling */
+            && (self.command_class, self.command_id) != (0x07, 0x8c)
+        /* 0x078c power source query returns rem=0x0002 */
         {
             return Err(RazerError::ResponseMismatch);
         }
@@ -208,5 +209,16 @@ mod tests {
     fn test_packet_try_from_invalid_size() {
         let short_data = vec![0u8; 50];
         assert!(Packet::try_from(short_data.as_slice()).is_err());
+    }
+
+    #[test]
+    fn test_ensure_matches_report_allows_078c_remaining_packets() {
+        let report = Packet::new(0x078c, &[0x00, 0x00]);
+        let mut response = Packet::new(0x078c, &[0x04, 0x0c]);
+        response.id = report.id;
+        response.status = CommandStatus::Successful as u8;
+        response.remaining_packets = 0x0200; // big-endian 0x0002 on wire
+        let matched = response.ensure_matches_report(&report).unwrap();
+        assert_eq!(matched.get_args(), &[0x04, 0x0c]);
     }
 }

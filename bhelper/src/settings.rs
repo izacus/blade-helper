@@ -1,6 +1,6 @@
 use librazer::types::{
     BatteryChargeLimit, CpuBoost, FanMode, FnKeyMode, GpuBoost, LightsAlwaysOn, LogoMode,
-    MaxFanSpeedMode, OneTimeCharge, PerfMode, Rgb,
+    MaxFanSpeedMode, OneTimeCharge, PerfMode, PowerSource, Rgb,
 };
 use serde::Serialize;
 
@@ -16,6 +16,7 @@ pub enum Setting {
     LogoMode,
     BatteryCare,
     OneTimeCharge,
+    Charger,
     LightsAlwaysOn,
 }
 
@@ -36,6 +37,7 @@ pub enum SettingValue {
     LogoMode(LogoMode),
     BatteryCare(BatteryChargeLimit),
     OneTimeCharge(OneTimeCharge),
+    Charger(PowerSource),
     LightsAlwaysOn(LightsAlwaysOn),
 }
 
@@ -53,6 +55,7 @@ pub struct DeviceState {
     pub logo_mode: Option<LogoMode>,
     pub battery_care: Option<BatteryChargeLimit>,
     pub one_time_charge: Option<OneTimeCharge>,
+    pub power_source: Option<PowerSource>,
     pub lights_always_on: Option<LightsAlwaysOn>,
 }
 
@@ -71,6 +74,7 @@ pub struct JsonDeviceState {
     pub battery_care: Option<String>,
     pub battery_charge_limit: Option<u8>,
     pub one_time_charge: Option<String>,
+    pub power_source: Option<String>,
     pub lights_always_on: Option<String>,
 }
 
@@ -96,6 +100,7 @@ impl From<&DeviceState> for JsonDeviceState {
             }),
             battery_charge_limit: state.battery_care.map(|c| c.limit),
             one_time_charge: state.one_time_charge.map(|m| format!("{:?}", m)),
+            power_source: state.power_source.map(|p| p.to_string()),
             lights_always_on: state.lights_always_on.map(|m| format!("{:?}", m)),
         }
     }
@@ -144,6 +149,7 @@ impl std::fmt::Display for SettingValue {
                 }
             }
             SettingValue::OneTimeCharge(mode) => write!(f, "{:?}", mode),
+            SettingValue::Charger(source) => write!(f, "{}", source),
             SettingValue::LightsAlwaysOn(lights) => write!(f, "{:?}", lights),
         }
     }
@@ -193,6 +199,10 @@ mod tests {
             .to_string(),
             "Manual @ 3500 / 3000 RPM"
         );
+        assert_eq!(
+            SettingValue::Charger(PowerSource::UsbC).to_string(),
+            "USB-C"
+        );
     }
 
     #[test]
@@ -203,6 +213,7 @@ mod tests {
             fn_key_mode: Some(FnKeyMode::Function),
             battery_care: Some(BatteryChargeLimit::enabled(65).unwrap()),
             one_time_charge: Some(OneTimeCharge::Enable),
+            power_source: Some(PowerSource::UsbC),
             ..Default::default()
         };
         let json = JsonDeviceState::from(&state);
@@ -212,6 +223,7 @@ mod tests {
         assert_eq!(json.battery_care.as_deref(), Some("Enable"));
         assert_eq!(json.battery_charge_limit, Some(65));
         assert_eq!(json.one_time_charge.as_deref(), Some("Enable"));
+        assert_eq!(json.power_source.as_deref(), Some("USB-C"));
 
         // Single-fan laptop support
         let single_fan = JsonDeviceState::from(&DeviceState {

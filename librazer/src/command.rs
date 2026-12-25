@@ -3,7 +3,8 @@ use crate::error::{RazerError, Result};
 use crate::packet::Packet;
 use crate::types::{
     BatteryCare, BatteryChargeLimit, Cluster, CpuBoost, FanMode, FanZone, FnKeyMode, GpuBoost,
-    LightsAlwaysOn, LogoMode, MaxFanSpeedMode, OneTimeCharge, PerfMode, Rgb, ThermalZone,
+    LightsAlwaysOn, LogoMode, MaxFanSpeedMode, OneTimeCharge, PerfMode, PowerSource, Rgb,
+    ThermalZone,
 };
 use log::{debug, trace};
 
@@ -41,7 +42,8 @@ mod cmd {
     pub const SET_LIGHTS_ALWAYS_ON: u16 = 0x0004;
     pub const GET_LIGHTS_ALWAYS_ON: u16 = 0x0084;
 
-    // Battery care
+    // Battery care & power source
+    pub const GET_POWER_SOURCE: u16 = 0x078c;
     pub const SET_BATTERY_CARE: u16 = 0x0712;
     pub const GET_BATTERY_CARE: u16 = 0x0792;
 }
@@ -516,6 +518,20 @@ pub fn set_lights_always_on(device: &Device, lights_always_on: LightsAlwaysOn) -
         return Err(RazerError::ResponseMismatch);
     }
     Ok(())
+}
+
+/// Gets the current power source / charger type (`0x078c`).
+pub fn get_power_source(device: &Device) -> Result<PowerSource> {
+    let response = device.send(Packet::new(cmd::GET_POWER_SOURCE, &[0x00, 0x00]))?;
+    let byte = response
+        .get_args()
+        .first()
+        .copied()
+        .ok_or(RazerError::InvalidDataSize {
+            expected: 1,
+            actual: 0,
+        })?;
+    Ok(PowerSource::from(byte))
 }
 
 /// Gets the battery charge limit configuration (enabled state and percentage 50–80%).

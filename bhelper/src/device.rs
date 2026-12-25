@@ -150,11 +150,12 @@ impl BladeDevice {
             state.fn_key_mode = command::get_fn_key_mode(&self.inner).ok();
         }
 
-        // Battery care & one-time charge
+        // Battery care, one-time charge & power source
         if self.supports("battery-care") {
             state.battery_care = command::get_battery_charge_limit(&self.inner).ok();
             state.one_time_charge = command::get_one_time_charge(&self.inner).ok();
         }
+        state.power_source = command::get_power_source(&self.inner).ok();
 
         // Logo mode
         if self.supports("lid-logo") {
@@ -237,6 +238,10 @@ impl BladeDevice {
                 let mode = command::get_one_time_charge(&self.inner)?;
                 Ok(SettingValue::OneTimeCharge(mode))
             }
+            Setting::Charger => {
+                let source = command::get_power_source(&self.inner)?;
+                Ok(SettingValue::Charger(source))
+            }
             Setting::LightsAlwaysOn => {
                 if !self.supports("lights-always-on") {
                     return Err(Error::FeatureNotSupported("lights-always-on".to_string()));
@@ -313,6 +318,11 @@ impl BladeDevice {
                     return Err(Error::FeatureNotSupported("battery-care".to_string()));
                 }
                 command::set_one_time_charge(&self.inner, mode)?;
+            }
+            SettingValue::Charger(_) => {
+                return Err(Error::FeatureNotSupported(
+                    "charger is read-only".to_string(),
+                ));
             }
             SettingValue::LightsAlwaysOn(lights) => {
                 if !self.supports("lights-always-on") {
