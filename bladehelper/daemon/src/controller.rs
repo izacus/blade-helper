@@ -226,8 +226,18 @@ impl DeviceController {
                     .map(|l| (l.min_rpm, l.max_rpm))
                     .unwrap_or(dev.info.fan_rpm_range);
                 dev.info.fan_rpm_range = self.fan_rpm_range;
+                let augmented = librazer::probe::augment_descriptor_features(&dev);
+                self.probed_features = if augmented.len() > dev.info.features.len() {
+                    info!(
+                        "Runtime-detected additional features for {}: {:?}",
+                        dev.info.name,
+                        &augmented[dev.info.features.len()..]
+                    );
+                    Some(augmented)
+                } else {
+                    None
+                };
                 self.model_override = None;
-                self.probed_features = None;
                 self.device = Some(dev);
                 true
             }

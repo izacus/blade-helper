@@ -72,6 +72,38 @@ fn has_hid_lamparray(interfaces: &[HidInterfaceInfo]) -> bool {
     interfaces.iter().any(|info| info.usage_page == 0x0059)
 }
 
+/// Returns `true` if a HID LampArray interface (Usage Page `0x0059`) is exposed for `pid`.
+pub fn has_hid_lamparray_for_pid(pid: u16) -> bool {
+    has_hid_lamparray(&list_hid_interfaces(pid))
+}
+
+/// Pure helper that appends runtime-detected `fn-key-row` / `kbd-rgb` features to a base
+/// descriptor feature list without duplicates.
+pub fn merge_extra_features(
+    base: &[&'static str],
+    has_fn_key_row: bool,
+    has_kbd_rgb: bool,
+) -> Vec<&'static str> {
+    let mut out = base.to_vec();
+    if has_fn_key_row && !out.contains(&feature::FNKEYROW) {
+        out.push(feature::FNKEYROW);
+    }
+    if has_kbd_rgb && !out.contains(&feature::KBDRGB) {
+        out.push(feature::KBDRGB);
+    }
+    out
+}
+
+/// Performs a one-time read-only check for `fn-key-row` (`0x0286`) and `kbd-rgb` (HID LampArray
+/// `UP:0x0059`) if they are not already listed in `device.info.features`.
+pub fn augment_descriptor_features(device: &Device) -> Vec<&'static str> {
+    let probe_fn = !device.info.features.contains(&feature::FNKEYROW)
+        && command::get_fn_key_mode(device).is_ok();
+    let probe_rgb = !device.info.features.contains(&feature::KBDRGB)
+        && has_hid_lamparray_for_pid(device.info.pid);
+    merge_extra_features(device.info.features, probe_fn, probe_rgb)
+}
+
 /// Extracts the 9-character base SKU prefix (`RZ09-XXXX`) when a longer SKU with
 /// region/color suffix (e.g. `RZ09-05306`) is reported by BIOS/DMI.
 fn suggested_model_prefix(model: &str) -> &str {
@@ -478,5 +510,26 @@ mod tests {
 
         assert_eq!(suggested_model_prefix("RZ09-05306"), "RZ09-0530");
         assert_eq!(suggested_model_prefix("RZ09-0482"), "RZ09-0482");
+
+        let merged = merge_extra_features(&[feature::PERF, feature::FAN], true, true);
+        assert_eq!(
+            merged,
+            vec![
+                feature::PERF,
+                feature::FAN,
+                feature::FNKEYROW,
+                feature::KBDRGB
+            ]
+        );
+        // Must not duplicate already-listed features
+        let no_dup = merge_extra_features(
+            &[feature::PERF, feature::FNKEYROW, feature::KBDRGB],
+            true,
+            true,
+        );
+        assert_eq!(
+            no_dup,
+            vec![feature::PERF, feature::FNKEYROW, feature::KBDRGB]
+        );
     }
 }
