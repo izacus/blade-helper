@@ -525,6 +525,7 @@ export component MainWindow inherits Window {
 
     // Callbacks handled in Rust
     callback close-clicked();
+    callback start-drag();
     callback refresh-clicked();
     callback perf-mode-selected(int);
     callback cpu-boost-selected(int);
@@ -569,38 +570,51 @@ export component MainWindow inherits Window {
                 padding: 12px;
                 spacing: 9px;
 
-                // Frameless G-Helper-style title bar (pinned at top when scrolling at high DPI)
+                // Frameless G-Helper-style title bar (pinned at top; draggable to move window)
                 header := HorizontalLayout {
                     alignment: space-between;
                     spacing: 8px;
                     padding-left: 2px;
                     padding-right: 2px;
 
-                    HorizontalLayout {
-                        spacing: 8px;
-                        alignment: start;
+                    Rectangle {
+                        horizontal-stretch: 1;
+                        background: transparent;
 
-                        Image {
-                            source: @image-url("../assets/tray-icon.png");
-                            width: 24px;
-                            height: 24px;
-                            y: 3px;
-                            image-fit: contain;
-                            opacity: root.connected ? 1.0 : 0.45;
+                        TouchArea {
+                            pointer-event(ev) => {
+                                if (ev.button == PointerEventButton.left && ev.kind == PointerEventKind.down) {
+                                    root.start-drag();
+                                }
+                            }
                         }
 
-                        VerticalLayout {
-                            spacing: 1px;
-                            Text {
-                                text: root.device-name;
-                                font-size: 13px;
-                                font-weight: 700;
-                                color: Theme.fg;
+                        HorizontalLayout {
+                            spacing: 8px;
+                            alignment: start;
+
+                            Image {
+                                source: @image-url("../assets/tray-icon.png");
+                                width: 24px;
+                                height: 24px;
+                                y: 3px;
+                                image-fit: contain;
+                                opacity: root.connected ? 1.0 : 0.45;
                             }
-                            if root.device-subtitle != "": Text {
-                                text: root.device-subtitle;
-                                font-size: 11px;
-                                color: Theme.fg-subtle;
+
+                            VerticalLayout {
+                                spacing: 1px;
+                                Text {
+                                    text: root.device-name;
+                                    font-size: 13px;
+                                    font-weight: 700;
+                                    color: Theme.fg;
+                                }
+                                if root.device-subtitle != "": Text {
+                                    text: root.device-subtitle;
+                                    font-size: 11px;
+                                    color: Theme.fg-subtle;
+                                }
                             }
                         }
                     }

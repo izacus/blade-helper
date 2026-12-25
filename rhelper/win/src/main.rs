@@ -22,11 +22,12 @@ mod app {
         query_internal_display, set_internal_drr, set_internal_refresh_rate, InternalDisplayState,
     };
     use rhelper_win::window_layout::{
-        compute_flyout_position, compute_logical_bounds, PhysicalRect,
+        compute_clamped_position, compute_flyout_position, compute_logical_bounds, PhysicalRect,
     };
     use slint::{CloseRequestResponse, ComponentHandle, SharedString, Timer, TimerMode, Weak};
     use std::cell::{Cell, RefCell};
     use std::rc::Rc;
+    use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::{mpsc, OnceLock};
     use std::time::{Duration, Instant};
     use tray_icon::{menu::MenuEvent, MouseButton, MouseButtonState, TrayIconEvent};
@@ -47,14 +48,18 @@ mod app {
         EVENT_MODIFY_STATE, INFINITE,
     };
     use windows_sys::Win32::UI::HiDpi::{GetDpiForMonitor, GetDpiForWindow, MDT_EFFECTIVE_DPI};
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::ReleaseCapture;
     use windows_sys::Win32::UI::Shell::ShellExecuteW;
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         AllowSetForegroundWindow, EnumWindows, GetCursorPos, GetForegroundWindow, GetWindowLongW,
-        GetWindowRect, GetWindowTextW, GetWindowThreadProcessId, SetForegroundWindow,
-        SetWindowLongW, SetWindowPos, SystemParametersInfoW, ASFW_ANY, GWL_EXSTYLE,
+        GetWindowRect, GetWindowTextW, GetWindowThreadProcessId, SendMessageW, SetForegroundWindow,
+        SetWindowLongW, SetWindowPos, SystemParametersInfoW, ASFW_ANY, GWL_EXSTYLE, HTCAPTION,
         SPI_GETWORKAREA, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER,
-        SW_SHOWNORMAL, WS_EX_APPWINDOW, WS_EX_TOOLWINDOW,
+        SW_SHOWNORMAL, WM_NCLBUTTONDOWN, WS_EX_APPWINDOW, WS_EX_TOOLWINDOW,
     };
+
+    /// Set to true when the user manually drags the flyout; reset to false when re-opened from tray.
+    static USER_DRAGGED: AtomicBool = AtomicBool::new(false);
 
     const SINGLE_INSTANCE_MUTEX: &str = "Local\\RHelperWinSingleInstance\0";
     const SHOW_WINDOW_EVENT: &str = "Local\\RHelperWinShowEvent\0";
@@ -346,6 +351,70 @@ mod app {
         }
     }
 
+    /// Clamps a user-dragged window inside its current monitor's `rcWork` if dynamic layout
+    /// changes made it extend past an edge, without snapping it back to the bottom-right corner.
+    fn clamp_window_to_work_area() {
+        let hwnd = find_own_rhelper_hwnd();
+        if hwnd.is_null() {
+            return;
+        }
+        unsafe {
+            let mut win_rect = RECT {
+                left: 0,
+                top: 0,
+                right: 0,
+                bottom: 0,
+            };
+            if let Some((work_area, _dpi)) = window_monitor_metrics(hwnd) {
+                if GetWindowRect(hwnd, &mut win_rect) != 0 {
+                    let win_w = win_rect.right - win_rect.left;
+                    let win_h = win_rect.bottom - win_rect.top;
+                    let (nx, ny) = compute_clamped_position(
+                        work_area,
+                        win_rect.left,
+                        win_rect.top,
+                        win_w,
+                        win_h,
+                    );
+                    if nx != win_rect.left || ny != win_rect.top {
+                        SetWindowPos(
+                            hwnd,
+                            std::ptr::null_mut(),
+                            nx,
+                            ny,
+                            0,
+                            0,
+                            SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    /// Repositions the window after a layout/state update: preserves user-dragged placement
+    /// (clamping only on overflow) or keeps it anchored at the bottom-right corner.
+    fn reposition_after_layout() {
+        if USER_DRAGGED.load(Ordering::Relaxed) {
+            clamp_window_to_work_area();
+        } else {
+            position_and_focus_window(false, false);
+        }
+    }
+
+    /// Starts a native Win32 caption drag loop so Windows handles live Per-Monitor V2 DPI
+    /// scaling smoothly when dragging across monitors with different scaling factors.
+    fn begin_native_window_drag() {
+        let hwnd = find_own_rhelper_hwnd();
+        if hwnd.is_null() {
+            return;
+        }
+        unsafe {
+            ReleaseCapture();
+            SendMessageW(hwnd, WM_NCLBUTTONDOWN, HTCAPTION as usize, 0);
+        }
+    }
+
     slint::include_modules!();
 
     fn perf_mode_to_index(mode: PerfMode) -> i32 {
@@ -559,7 +628,7 @@ mod app {
                                         if w.window().is_visible() {
                                             apply_monitor_bounds(&w, false);
                                             Timer::single_shot(Duration::from_millis(20), || {
-                                                position_and_focus_window(false, false);
+                                                reposition_after_layout();
                                             });
                                         }
                                     }
@@ -603,7 +672,7 @@ mod app {
                                     if w.window().is_visible() {
                                         apply_monitor_bounds(&w, false);
                                         Timer::single_shot(Duration::from_millis(20), || {
-                                            position_and_focus_window(false, false);
+                                            reposition_after_layout();
                                         });
                                     }
                                 }
@@ -665,6 +734,19 @@ mod app {
                 }
                 shown_x.set(None);
                 focused_x.set(false);
+            });
+        }
+        {
+            let weak = ui.as_weak();
+            ui.on_start_drag(move || {
+                USER_DRAGGED.store(true, Ordering::Relaxed);
+                begin_native_window_drag();
+                if let Some(w) = weak.upgrade() {
+                    apply_monitor_bounds(&w, false);
+                    Timer::single_shot(Duration::from_millis(20), || {
+                        clamp_window_to_work_area();
+                    });
+                }
             });
         }
 
@@ -986,6 +1068,7 @@ mod app {
             let hide_for_focus = hide_popup.clone();
             Rc::new(move || {
                 let Some(w) = ui_weak.upgrade() else { return };
+                USER_DRAGGED.store(false, Ordering::Relaxed);
                 apply_monitor_bounds(&w, true);
                 send_and_update(&w, Request::GetStatus);
                 apply_display_state(&w);

@@ -1,6 +1,6 @@
 use rhelper_win::window_layout::{
-    compute_flyout_position, compute_logical_bounds, scaled_margin_px, PhysicalRect,
-    FLYOUT_DEFAULT_WIDTH, FLYOUT_LOGICAL_MARGIN,
+    compute_clamped_position, compute_flyout_position, compute_logical_bounds, scaled_margin_px,
+    PhysicalRect, FLYOUT_DEFAULT_WIDTH, FLYOUT_LOGICAL_MARGIN,
 };
 
 #[test]
@@ -85,4 +85,26 @@ fn flyout_position_clamps_gracefully_if_window_exceeds_work_area() {
     let (x, y) = compute_flyout_position(small_work, 436, 900, 96, 96);
     assert_eq!(x, 800 - 436 - 12);
     assert_eq!(y, 0);
+}
+
+#[test]
+fn clamped_position_preserves_dragged_coords_and_nudges_only_on_overflow() {
+    let work = PhysicalRect {
+        left: 0,
+        top: 0,
+        right: 1920,
+        bottom: 1032,
+    };
+    // Comfortably inside work area -> preserved untouched
+    assert_eq!(
+        compute_clamped_position(work, 300, 120, 436, 700),
+        (300, 120)
+    );
+    // Expanded past bottom edge -> nudged upward just enough to fit
+    assert_eq!(
+        compute_clamped_position(work, 300, 400, 436, 700),
+        (300, 1032 - 700)
+    );
+    // Dragged partially off top-left -> clamped to work-area origin
+    assert_eq!(compute_clamped_position(work, -50, -20, 436, 700), (0, 0));
 }

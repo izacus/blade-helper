@@ -99,3 +99,23 @@ pub fn compute_flyout_position(
     let y = (work_area.bottom - proj_h - margin).clamp(work_area.top, max_y);
     (x, y)
 }
+
+/// Clamps an existing user-dragged window position `(cur_x, cur_y)` strictly inside `work_area`
+/// without snapping it back to the bottom-right corner. Used when dynamic content changes
+/// (e.g., expanding Custom mode) resize the window while it has been dragged elsewhere.
+pub fn compute_clamped_position(
+    work_area: PhysicalRect,
+    cur_x: i32,
+    cur_y: i32,
+    win_w: i32,
+    win_h: i32,
+) -> (i32, i32) {
+    let w = win_w.max(100);
+    let h = win_h.max(100);
+    let max_x = (work_area.right - w).max(work_area.left);
+    let max_y = (work_area.bottom - h).max(work_area.top);
+    (
+        cur_x.clamp(work_area.left, max_x),
+        cur_y.clamp(work_area.top, max_y),
+    )
+}
