@@ -1,6 +1,6 @@
 use bladehelper_win::window_layout::{
-    compute_clamped_position, compute_flyout_position, compute_logical_bounds, scaled_margin_px,
-    PhysicalRect, FLYOUT_DEFAULT_WIDTH, FLYOUT_LOGICAL_MARGIN,
+    compute_clamped_position, compute_flyout_position, compute_logical_bounds, ease_out_alpha,
+    scaled_margin_px, PhysicalRect, FLYOUT_DEFAULT_WIDTH, FLYOUT_LOGICAL_MARGIN,
 };
 
 #[test]
@@ -107,4 +107,14 @@ fn clamped_position_preserves_dragged_coords_and_nudges_only_on_overflow() {
     );
     // Dragged partially off top-left -> clamped to work-area origin
     assert_eq!(compute_clamped_position(work, -50, -20, 436, 700), (0, 0));
+}
+
+#[test]
+fn ease_out_alpha_interpolates_monotonically_for_fade_in_and_out() {
+    assert_eq!(ease_out_alpha(0.0, 0, 255), 0);
+    assert_eq!(ease_out_alpha(1.0, 0, 255), 255);
+    assert!(ease_out_alpha(0.5, 0, 255) > 200); // ease-out is front-loaded
+    assert_eq!(ease_out_alpha(0.0, 255, 0), 255);
+    assert_eq!(ease_out_alpha(1.0, 255, 0), 0);
+    assert!(ease_out_alpha(0.5, 255, 0) < 55);
 }

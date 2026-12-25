@@ -119,3 +119,13 @@ pub fn compute_clamped_position(
         cur_y.clamp(work_area.top, max_y),
     )
 }
+
+/// Computes an ease-out cubic opacity value (`0..=255`) for normalized progress `t` in `0.0..=1.0`
+/// between `from_alpha` and `to_alpha`.
+pub fn ease_out_alpha(t: f32, from_alpha: u8, to_alpha: u8) -> u8 {
+    let clamped = t.clamp(0.0, 1.0);
+    let inv = 1.0 - clamped;
+    let eased = 1.0 - inv * inv * inv;
+    let value = from_alpha as f32 + (to_alpha as f32 - from_alpha as f32) * eased;
+    value.round().clamp(0.0, 255.0) as u8
+}

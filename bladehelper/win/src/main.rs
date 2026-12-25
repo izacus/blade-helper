@@ -17,7 +17,8 @@ mod app {
         query_internal_display, set_internal_drr, set_internal_refresh_rate, InternalDisplayState,
     };
     use bladehelper_win::window_layout::{
-        compute_clamped_position, compute_flyout_position, compute_logical_bounds, PhysicalRect,
+        compute_clamped_position, compute_flyout_position, compute_logical_bounds, ease_out_alpha,
+        PhysicalRect,
     };
     use librazer::types::{
         BatteryChargeLimit, CpuBoost, FanMode, FnKeyMode, GpuBoost, LogoMode, MaxFanSpeedMode,
@@ -53,9 +54,10 @@ mod app {
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         AllowSetForegroundWindow, EnumWindows, GetCursorPos, GetForegroundWindow, GetWindowLongW,
         GetWindowRect, GetWindowTextW, GetWindowThreadProcessId, SendMessageW, SetForegroundWindow,
-        SetWindowLongW, SetWindowPos, SystemParametersInfoW, ASFW_ANY, GWL_EXSTYLE, HTCAPTION,
-        SPI_GETWORKAREA, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER,
-        SW_SHOWNORMAL, WM_NCLBUTTONDOWN, WS_EX_APPWINDOW, WS_EX_TOOLWINDOW,
+        SetLayeredWindowAttributes, SetWindowLongW, SetWindowPos, SystemParametersInfoW, ASFW_ANY,
+        GWL_EXSTYLE, HTCAPTION, LWA_ALPHA, SPI_GETCLIENTAREAANIMATION, SPI_GETWORKAREA,
+        SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SW_SHOWNORMAL,
+        WM_NCLBUTTONDOWN, WS_EX_APPWINDOW, WS_EX_LAYERED, WS_EX_TOOLWINDOW,
     };
 
     /// Set to true when the user manually drags the flyout; reset to false when re-opened from tray.
@@ -276,14 +278,40 @@ mod app {
         search.found
     }
 
-    /// Applies Windows 11 rounded corners and `WS_EX_TOOLWINDOW` (hides flyout from Taskbar/Alt+Tab).
+    /// Returns `true` if Windows "Animation effects" are enabled in system settings.
+    fn animations_enabled() -> bool {
+        let mut enabled: i32 = 1;
+        unsafe {
+            let _ = SystemParametersInfoW(
+                SPI_GETCLIENTAREAANIMATION,
+                0,
+                (&mut enabled as *mut i32).cast(),
+                0,
+            );
+        }
+        enabled != 0
+    }
+
+    /// Sets the layered window opacity (`0..=255`).
+    fn set_window_alpha(hwnd: HWND, alpha: u8) {
+        if hwnd.is_null() {
+            return;
+        }
+        unsafe {
+            let _ = SetLayeredWindowAttributes(hwnd, 0, alpha, LWA_ALPHA);
+        }
+    }
+
+    /// Applies Windows 11 rounded corners, `WS_EX_TOOLWINDOW` (hides from Taskbar/Alt+Tab),
+    /// and `WS_EX_LAYERED` (enables smooth DWM fade-in/fade-out transitions).
     fn apply_win11_flyout_style(hwnd: HWND) {
         if hwnd.is_null() {
             return;
         }
         unsafe {
             let ex = GetWindowLongW(hwnd, GWL_EXSTYLE);
-            let desired = (ex | WS_EX_TOOLWINDOW as i32) & !(WS_EX_APPWINDOW as i32);
+            let desired =
+                (ex | WS_EX_TOOLWINDOW as i32 | WS_EX_LAYERED as i32) & !(WS_EX_APPWINDOW as i32);
             if desired != ex {
                 SetWindowLongW(hwnd, GWL_EXSTYLE, desired);
                 SetWindowPos(
@@ -783,6 +811,7 @@ mod app {
         let ever_focused: Rc<Cell<bool>> = Rc::new(Cell::new(false));
         let focus_timer = Rc::new(Timer::default());
         let poll_timer = Rc::new(Timer::default());
+        let anim_timer = Rc::new(Timer::default());
         let hidden_at: Rc<Cell<Option<Instant>>> = Rc::new(Cell::new(None));
 
         let hide_popup = {
@@ -792,12 +821,8 @@ mod app {
             let hidden = hidden_at.clone();
             let ft = focus_timer.clone();
             let pt = poll_timer.clone();
+            let at = anim_timer.clone();
             Rc::new(move |record_auto_hide: bool| {
-                if let Some(w) = ui_weak.upgrade() {
-                    if w.window().is_visible() {
-                        let _ = w.hide();
-                    }
-                }
                 shown.set(None);
                 focused.set(false);
                 if record_auto_hide {
@@ -805,6 +830,35 @@ mod app {
                 }
                 ft.stop();
                 pt.stop();
+                at.stop();
+
+                let Some(w) = ui_weak.upgrade() else { return };
+                if !w.window().is_visible() {
+                    return;
+                }
+                let hwnd = find_own_bladehelper_hwnd();
+                if animations_enabled() && !hwnd.is_null() {
+                    let start = Instant::now();
+                    let dur = Duration::from_millis(80);
+                    let ui_fade = ui_weak.clone();
+                    let at_inner = at.clone();
+                    at.start(TimerMode::Repeated, Duration::from_millis(16), move || {
+                        let t = start.elapsed().as_secs_f32() / dur.as_secs_f32();
+                        let h = find_own_bladehelper_hwnd();
+                        if t >= 1.0 {
+                            at_inner.stop();
+                            set_window_alpha(h, 0);
+                            if let Some(win) = ui_fade.upgrade() {
+                                let _ = win.hide();
+                            }
+                            set_window_alpha(h, 255);
+                        } else {
+                            set_window_alpha(h, ease_out_alpha(t, 255, 0));
+                        }
+                    });
+                } else {
+                    let _ = w.hide();
+                }
             })
         };
 
@@ -1103,19 +1157,46 @@ mod app {
             let focused = ever_focused.clone();
             let ft = focus_timer.clone();
             let pt = poll_timer.clone();
+            let at = anim_timer.clone();
             let hide_for_focus = hide_popup.clone();
             Rc::new(move || {
                 let Some(w) = ui_weak.upgrade() else { return };
+                at.stop();
                 USER_DRAGGED.store(false, Ordering::Relaxed);
                 apply_monitor_bounds(&w, true);
                 send_and_update(&w, Request::GetStatus);
                 apply_display_state(&w);
+                let animate = animations_enabled();
+                let pre_hwnd = find_own_bladehelper_hwnd();
+                if !pre_hwnd.is_null() {
+                    apply_win11_flyout_style(pre_hwnd);
+                    set_window_alpha(pre_hwnd, if animate { 0 } else { 255 });
+                }
                 if let Err(e) = w.show() {
                     error!("Failed to show window: {}", e);
                     return;
                 }
                 w.invoke_focus_root();
                 position_and_focus_window(true, true);
+                let hwnd = find_own_bladehelper_hwnd();
+                if animate && !hwnd.is_null() {
+                    set_window_alpha(hwnd, 0);
+                    let start = Instant::now();
+                    let dur = Duration::from_millis(110);
+                    let at_inner = at.clone();
+                    at.start(TimerMode::Repeated, Duration::from_millis(16), move || {
+                        let t = start.elapsed().as_secs_f32() / dur.as_secs_f32();
+                        let h = find_own_bladehelper_hwnd();
+                        if t >= 1.0 {
+                            set_window_alpha(h, 255);
+                            at_inner.stop();
+                        } else {
+                            set_window_alpha(h, ease_out_alpha(t, 0, 255));
+                        }
+                    });
+                } else {
+                    set_window_alpha(hwnd, 255);
+                }
                 let ui_settle = ui_weak.clone();
                 Timer::single_shot(Duration::from_millis(30), move || {
                     if let Some(w2) = ui_settle.upgrade() {
