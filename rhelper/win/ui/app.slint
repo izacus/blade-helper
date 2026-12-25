@@ -433,6 +433,14 @@ export component MainWindow inherits Window {
     in property <string> battery-power-text: "";
     in property <int> battery-charge-pct: 0;
 
+    // Internal laptop display (Windows Display Settings)
+    in property <bool> has-display-control: false;
+    in property <bool> has-display-drr: false;
+    in property <int> display-min-hz: 60;
+    in property <int> display-max-hz: 120;
+    in-out property <int> display-current-hz: 120;
+    in-out property <bool> display-drr-enabled: false;
+
     // Keyboard & lighting
     in-out property <int> keyboard-brightness: 128;
     in-out property <int> fn-key-index: 0;  // 0=Function, 1=Multimedia
@@ -456,6 +464,8 @@ export component MainWindow inherits Window {
     callback logo-selected(int);
     callback disable-lid-logo-on-battery-toggled(bool);
     callback open-dynamic-lighting();
+    callback display-refresh-rate-selected(int);
+    callback display-drr-toggled(bool);
 
     // Global Escape key handler to dismiss the popup cleanly
     FocusScope {
@@ -905,6 +915,55 @@ export component MainWindow inherits Window {
                             text: "One-time charge 100%";
                             font-size: 11px;
                             color: Theme.fg-subtle;
+                        }
+                    }
+                }
+
+                // ─── Laptop Display ────────────────────────────────────────
+                if root.has-display-control: SectionCard {
+                    VerticalLayout {
+                        padding: 10px;
+                        spacing: 7px;
+
+                        SectionHeader {
+                            icon-commands: "M 3 5 H 21 V 16 H 3 Z M 8 19 H 16 M 12 16 V 19";
+                            title: "Laptop Display: " + root.display-current-hz + "Hz" + (root.display-drr-enabled ? " (Dynamic)" : "");
+                        }
+
+                        HorizontalLayout {
+                            spacing: 7px;
+
+                            PillButton {
+                                label: root.display-min-hz + "Hz";
+                                active: !root.display-drr-enabled && root.display-current-hz == root.display-min-hz;
+                                active-border: Theme.accent-blue;
+                                active-fill: Theme.tint-blue;
+                                clicked => {
+                                    root.display-drr-enabled = false;
+                                    root.display-current-hz = root.display-min-hz;
+                                    root.display-refresh-rate-selected(root.display-min-hz);
+                                }
+                            }
+
+                            PillButton {
+                                label: root.display-max-hz + "Hz";
+                                active: !root.display-drr-enabled && root.display-current-hz == root.display-max-hz;
+                                active-border: Theme.accent-blue;
+                                active-fill: Theme.tint-blue;
+                                clicked => {
+                                    root.display-drr-enabled = false;
+                                    root.display-current-hz = root.display-max-hz;
+                                    root.display-refresh-rate-selected(root.display-max-hz);
+                                }
+                            }
+                        }
+
+                        if root.has-display-drr: CheckBox {
+                            text: "Dynamic refresh rate";
+                            checked <=> root.display-drr-enabled;
+                            toggled => {
+                                root.display-drr-toggled(root.display-drr-enabled);
+                            }
                         }
                     }
                 }

@@ -18,6 +18,9 @@ mod app {
     use rhelper_core::{ipc, DaemonConfig, DeviceSnapshot, Request, Response};
     use rhelper_win::battery_power::read_battery_telemetry;
     use rhelper_win::capabilities::UiCapabilities;
+    use rhelper_win::display::{
+        query_internal_display, set_internal_drr, set_internal_refresh_rate,
+    };
     use slint::{CloseRequestResponse, ComponentHandle, SharedString, Timer, TimerMode};
     use std::cell::Cell;
     use std::rc::Rc;
@@ -342,6 +345,8 @@ mod app {
         ui.set_battery_power_text(SharedString::from(bat.power_text));
         ui.set_battery_charge_pct(bat.charge_percent.unwrap_or(0) as i32);
 
+        apply_display_state(ui);
+
         if let Some(b) = snap.keyboard_brightness {
             ui.set_keyboard_brightness(b as i32);
         }
@@ -359,6 +364,18 @@ mod app {
             });
         }
         ui.set_status_message(SharedString::from(""));
+    }
+
+    fn apply_display_state(ui: &MainWindow) {
+        let disp = query_internal_display();
+        ui.set_has_display_control(disp.available);
+        ui.set_has_display_drr(disp.available && disp.drr_supported);
+        if disp.available {
+            ui.set_display_min_hz(disp.min_hz as i32);
+            ui.set_display_max_hz(disp.max_hz as i32);
+            ui.set_display_current_hz(disp.current_hz as i32);
+            ui.set_display_drr_enabled(disp.drr_enabled);
+        }
     }
 
     fn send_and_update(ui: &MainWindow, request: Request) {
@@ -658,6 +675,30 @@ mod app {
                 }
                 shown_dl.set(None);
                 focused_dl.set(false);
+            });
+        }
+        {
+            let weak = ui.as_weak();
+            ui.on_display_refresh_rate_selected(move |hz| {
+                if let Some(w) = weak.upgrade() {
+                    if let Err(e) = set_internal_refresh_rate(hz as u32) {
+                        warn!("Failed to set display refresh rate: {}", e);
+                        w.set_status_message(SharedString::from(e));
+                    }
+                    apply_display_state(&w);
+                }
+            });
+        }
+        {
+            let weak = ui.as_weak();
+            ui.on_display_drr_toggled(move |enable| {
+                if let Some(w) = weak.upgrade() {
+                    if let Err(e) = set_internal_drr(enable) {
+                        warn!("Failed to toggle dynamic refresh rate: {}", e);
+                        w.set_status_message(SharedString::from(e));
+                    }
+                    apply_display_state(&w);
+                }
             });
         }
 
