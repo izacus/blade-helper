@@ -411,6 +411,8 @@ export component MainWindow inherits Window {
 
     // Performance mode (0=Balanced, 1=Performance, 2=Silent, 3=Custom, 4=BatterySaver, 5=BatteryBalanced)
     in-out property <int> perf-mode-index: 0;
+    in-out property <int> cpu-boost-index: 1; // 0=Low, 1=Medium, 2=High, 3=Boost, 4=Overclock
+    in-out property <int> gpu-boost-index: 1; // 0=Low, 1=Medium, 2=High
 
     // Fan control
     in-out property <bool> fan-manual: false;
@@ -441,6 +443,8 @@ export component MainWindow inherits Window {
     callback close-clicked();
     callback refresh-clicked();
     callback perf-mode-selected(int);
+    callback cpu-boost-selected(int);
+    callback gpu-boost-selected(int);
     callback fan-mode-toggled(bool);
     callback fan-rpm-changed(int);
     callback max-fan-toggled(bool);
@@ -630,6 +634,104 @@ export component MainWindow inherits Window {
                                     if (!root.on-battery) {
                                         root.perf-mode-selected(3);
                                     }
+                                }
+                            }
+                        }
+
+                        if !root.on-battery && root.perf-mode-index == 3: VerticalLayout {
+                            spacing: 6px;
+
+                            HorizontalLayout {
+                                spacing: 5px;
+                                Text {
+                                    text: "CPU";
+                                    font-size: 11.5px;
+                                    color: Theme.fg-muted;
+                                    vertical-alignment: center;
+                                    width: 32px;
+                                }
+                                PillButton {
+                                    label: "Low";
+                                    height: 24px;
+                                    active: root.cpu-boost-index == 0;
+                                    active-border: Theme.accent-amber;
+                                    active-fill: Theme.tint-amber;
+                                    enabled: root.connected;
+                                    clicked => { root.cpu-boost-index = 0; root.cpu-boost-selected(0); }
+                                }
+                                PillButton {
+                                    label: "Med";
+                                    height: 24px;
+                                    active: root.cpu-boost-index == 1;
+                                    active-border: Theme.accent-amber;
+                                    active-fill: Theme.tint-amber;
+                                    enabled: root.connected;
+                                    clicked => { root.cpu-boost-index = 1; root.cpu-boost-selected(1); }
+                                }
+                                PillButton {
+                                    label: "High";
+                                    height: 24px;
+                                    active: root.cpu-boost-index == 2;
+                                    active-border: Theme.accent-amber;
+                                    active-fill: Theme.tint-amber;
+                                    enabled: root.connected;
+                                    clicked => { root.cpu-boost-index = 2; root.cpu-boost-selected(2); }
+                                }
+                                PillButton {
+                                    label: "Boost";
+                                    height: 24px;
+                                    active: root.cpu-boost-index == 3;
+                                    active-border: Theme.accent-amber;
+                                    active-fill: Theme.tint-amber;
+                                    enabled: root.connected;
+                                    clicked => { root.cpu-boost-index = 3; root.cpu-boost-selected(3); }
+                                }
+                                PillButton {
+                                    label: "OC";
+                                    height: 24px;
+                                    active: root.cpu-boost-index == 4;
+                                    active-border: Theme.accent-red;
+                                    active-fill: Theme.tint-red;
+                                    enabled: root.connected;
+                                    clicked => { root.cpu-boost-index = 4; root.cpu-boost-selected(4); }
+                                }
+                            }
+
+                            HorizontalLayout {
+                                spacing: 5px;
+                                Text {
+                                    text: "GPU";
+                                    font-size: 11.5px;
+                                    color: Theme.fg-muted;
+                                    vertical-alignment: center;
+                                    width: 32px;
+                                }
+                                PillButton {
+                                    label: "Low";
+                                    height: 24px;
+                                    active: root.gpu-boost-index == 0;
+                                    active-border: Theme.accent-amber;
+                                    active-fill: Theme.tint-amber;
+                                    enabled: root.connected;
+                                    clicked => { root.gpu-boost-index = 0; root.gpu-boost-selected(0); }
+                                }
+                                PillButton {
+                                    label: "Med";
+                                    height: 24px;
+                                    active: root.gpu-boost-index == 1;
+                                    active-border: Theme.accent-amber;
+                                    active-fill: Theme.tint-amber;
+                                    enabled: root.connected;
+                                    clicked => { root.gpu-boost-index = 1; root.gpu-boost-selected(1); }
+                                }
+                                PillButton {
+                                    label: "High";
+                                    height: 24px;
+                                    active: root.gpu-boost-index == 2;
+                                    active-border: Theme.accent-amber;
+                                    active-fill: Theme.tint-amber;
+                                    enabled: root.connected;
+                                    clicked => { root.gpu-boost-index = 2; root.gpu-boost-selected(2); }
                                 }
                             }
                         }

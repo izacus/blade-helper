@@ -11,8 +11,8 @@ fn main() {
 mod app {
     use crate::tray::create_tray;
     use librazer::types::{
-        BatteryChargeLimit, FanMode, FnKeyMode, LogoMode, MaxFanSpeedMode, OneTimeCharge, PerfMode,
-        PowerSource,
+        BatteryChargeLimit, CpuBoost, FanMode, FnKeyMode, GpuBoost, LogoMode, MaxFanSpeedMode,
+        OneTimeCharge, PerfMode, PowerSource,
     };
     use log::{debug, error, warn};
     use rhelper_core::{ipc, DaemonConfig, DeviceSnapshot, Request, Response};
@@ -304,6 +304,22 @@ mod app {
             ui.set_perf_mode_index(perf_mode_to_index(mode));
             ui.set_active_mode_label(SharedString::from(perf_mode_label(mode)));
         }
+        if let Some(cpu) = snap.cpu_boost {
+            ui.set_cpu_boost_index(match cpu {
+                CpuBoost::Low => 0,
+                CpuBoost::Medium => 1,
+                CpuBoost::High => 2,
+                CpuBoost::Boost => 3,
+                CpuBoost::Overclock => 4,
+            });
+        }
+        if let Some(gpu) = snap.gpu_boost {
+            ui.set_gpu_boost_index(match gpu {
+                GpuBoost::Low => 0,
+                GpuBoost::Medium => 1,
+                GpuBoost::High => 2,
+            });
+        }
         ui.set_fan_manual(snap.fan_mode == Some(FanMode::Manual));
         ui.set_fan_rpm_min(snap.fan_rpm_range.0 as i32);
         ui.set_fan_rpm_max(snap.fan_rpm_range.1 as i32);
@@ -425,6 +441,34 @@ mod app {
                             mode: index_to_perf_mode(idx),
                         },
                     );
+                }
+            });
+        }
+        {
+            let weak = ui.as_weak();
+            ui.on_cpu_boost_selected(move |idx| {
+                if let Some(w) = weak.upgrade() {
+                    let boost = match idx {
+                        0 => CpuBoost::Low,
+                        1 => CpuBoost::Medium,
+                        2 => CpuBoost::High,
+                        3 => CpuBoost::Boost,
+                        _ => CpuBoost::Overclock,
+                    };
+                    send_and_update(&w, Request::SetCpuBoost { boost });
+                }
+            });
+        }
+        {
+            let weak = ui.as_weak();
+            ui.on_gpu_boost_selected(move |idx| {
+                if let Some(w) = weak.upgrade() {
+                    let boost = match idx {
+                        0 => GpuBoost::Low,
+                        1 => GpuBoost::Medium,
+                        _ => GpuBoost::High,
+                    };
+                    send_and_update(&w, Request::SetGpuBoost { boost });
                 }
             });
         }

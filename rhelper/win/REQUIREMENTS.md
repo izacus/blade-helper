@@ -48,7 +48,7 @@
 All sections and individual controls are strictly capability-gated from the device's `Descriptor` / probed features (`UiCapabilities`): if a capability is unavailable on a given laptop, its section or control is hidden so no empty or broken sections ever appear.
 
 1. **Decoupled Plugged-In vs. On-Battery Power Profiles**:
-   - **Plugged In** section (`Silent`, `Balanced`, `Performance`, `Custom`) with active power-source badge (`USB-C` / AC) when plugged in.
+   - **Plugged In** section (`Silent`, `Balanced`, `Performance`, `Custom`) with right-aligned active power-source badge (`USB-C` / AC) when plugged in; selecting `Custom` while plugged in reveals compact `CPU` (`Low`, `Med`, `High`, `Boost`, `OC`) and `GPU` (`Low`, `Med`, `High`) boost pills.
    - **On Battery** section (`Battery Saver`, `Battery Balanced`) with an `ACTIVE` badge when on battery.
    - Plugged-In and On-Battery performance modes are **decoupled** and configurable independently:
      - Clicking a mode in the **currently active** power state updates the saved preference and immediately applies it to the EC.
