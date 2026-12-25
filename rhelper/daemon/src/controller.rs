@@ -362,8 +362,18 @@ impl DeviceController {
                 }
             }
 
-            if let Err(e) = self.config.save() {
-                warn!("Failed to persist daemon config: {}", e);
+            match self.config.save() {
+                Ok(()) => info!(
+                    "Committed settings to {}: ac={:?}, battery={:?}, auto_switch={}, disable_lid_logo_on_battery={}",
+                    DaemonConfig::default_path()
+                        .map(|p| p.display().to_string())
+                        .unwrap_or_else(|| "<unknown>".to_string()),
+                    self.config.ac_perf_mode,
+                    self.config.battery_perf_mode,
+                    self.config.auto_switch_power_profile,
+                    self.config.disable_lid_logo_on_battery,
+                ),
+                Err(e) => warn!("Failed to persist daemon config: {}", e),
             }
             return match self.read_snapshot() {
                 Ok(snapshot) => Response::Status {
@@ -382,17 +392,17 @@ impl DeviceController {
         let clear_saved_logo = matches!(request, Request::SetLogoMode { .. });
         let apply_result: Result<(), String> = {
             let dev = self.device.as_ref().unwrap();
-            match request {
+            match &request {
                 Request::Ping | Request::UpdateConfig { .. } => Ok(()),
                 Request::GetStatus => Ok(()),
                 Request::SetPerfMode { mode } => {
-                    command::set_perf_mode(dev, mode).map_err(|e| e.to_string())
+                    command::set_perf_mode(dev, *mode).map_err(|e| e.to_string())
                 }
                 Request::SetCpuBoost { boost } => {
-                    command::set_cpu_boost(dev, boost).map_err(|e| e.to_string())
+                    command::set_cpu_boost(dev, *boost).map_err(|e| e.to_string())
                 }
                 Request::SetGpuBoost { boost } => {
-                    command::set_gpu_boost(dev, boost).map_err(|e| e.to_string())
+                    command::set_gpu_boost(dev, *boost).map_err(|e| e.to_string())
                 }
                 Request::SetFan { mode, rpm, gpu_rpm } => {
                     if gpu_rpm.is_some() {
@@ -402,8 +412,8 @@ impl DeviceController {
                             };
                         }
                     }
-                    command::set_fan_mode(dev, mode)
-                        .and_then(|_| match (rpm, gpu_rpm) {
+                    command::set_fan_mode(dev, *mode)
+                        .and_then(|_| match (*rpm, *gpu_rpm) {
                             (Some(cpu), Some(gpu)) => {
                                 command::set_fan_rpm_zone(dev, FanZone::Zone1, cpu)?;
                                 command::set_fan_rpm_zone(dev, FanZone::Zone2, gpu)
@@ -414,25 +424,25 @@ impl DeviceController {
                         .map_err(|e| e.to_string())
                 }
                 Request::SetMaxFanSpeed { mode } => {
-                    command::set_max_fan_speed_mode(dev, mode).map_err(|e| e.to_string())
+                    command::set_max_fan_speed_mode(dev, *mode).map_err(|e| e.to_string())
                 }
                 Request::SetKeyboardBrightness { brightness } => {
-                    command::set_keyboard_brightness(dev, brightness).map_err(|e| e.to_string())
+                    command::set_keyboard_brightness(dev, *brightness).map_err(|e| e.to_string())
                 }
                 Request::SetKeyboardColor { color } => {
-                    command::set_keyboard_color(dev, color).map_err(|e| e.to_string())
+                    command::set_keyboard_color(dev, *color).map_err(|e| e.to_string())
                 }
                 Request::SetFnKeyMode { mode } => {
-                    command::set_fn_key_mode(dev, mode).map_err(|e| e.to_string())
+                    command::set_fn_key_mode(dev, *mode).map_err(|e| e.to_string())
                 }
                 Request::SetLogoMode { mode } => {
-                    command::set_logo_mode(dev, mode).map_err(|e| e.to_string())
+                    command::set_logo_mode(dev, *mode).map_err(|e| e.to_string())
                 }
                 Request::SetBatteryCare { limit } => {
-                    command::set_battery_charge_limit(dev, limit).map_err(|e| e.to_string())
+                    command::set_battery_charge_limit(dev, *limit).map_err(|e| e.to_string())
                 }
                 Request::SetOneTimeCharge { mode } => {
-                    command::set_one_time_charge(dev, mode).map_err(|e| e.to_string())
+                    command::set_one_time_charge(dev, *mode).map_err(|e| e.to_string())
                 }
                 Request::RestoreExitMode => {
                     let on_battery = command::get_power_source(dev)
@@ -450,7 +460,12 @@ impl DeviceController {
         };
 
         if let Err(message) = apply_result {
+            warn!("Failed to commit setting change {:?}: {}", request, message);
             return Response::Error { message };
+        }
+
+        if !matches!(request, Request::GetStatus | Request::Ping) {
+            info!("Committed setting change: {:?}", request);
         }
 
         if clear_saved_logo && self.config.saved_lid_logo_mode.is_some() {
