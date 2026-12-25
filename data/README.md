@@ -68,3 +68,14 @@ After running the script, we get the table, that says which command correspods t
 |                                       | 0300  |      3 | 00     |     04 | 01     |        |
 | set lid logo off                      | 0302  |      3 | 00     |     04 | 00     |        |
 |                                       | 0300  |      3 | 00     |     04 | 00     |        |
+
+## Software-Controlled Features (No EC / USB HID Command)
+
+USB captures on the Razer Blade 14" (2025) (`RZ09-0530`, PID `0x02c5`) confirmed that several Synapse features have **no dedicated EC/HID command** and are instead implemented purely in software (or handled by standard OS interfaces):
+
+- **Display Refresh Rate (60/120Hz) & Auto-60Hz on Battery**: Switching refresh rate sends zero USB HID packets — Synapse uses the OS display API (`ChangeDisplaySettingsEx` / `SetDisplayConfig` on Windows). Auto-switching to 60Hz on battery is handled by Synapse's background service listening to OS power-source events.
+- **Automatic Plugged-In ↔ On-Battery Performance Profile Switching**: The EC does not automatically switch `0x0d02` modes when plugging or unplugging power; it simply retains the last mode byte written. Synapse's background service watches power events (and queries `0x078c` for power source) and sends `0x0d02` in software.
+- **Manual Fan Curves**: The EC does not store a temperature-to-RPM fan curve. Synapse puts the EC into Manual fan mode (`0x0d02` with `fan_mode = 0x01`) and runs a ~1 Hz software loop that evaluates CPU/GPU temperatures and sends independent per-zone target RPMs via `0x0d01` (`[0x01, 0x01, cpu_rpm/100]` and `[0x01, 0x02, gpu_rpm/100]`).
+- **Gaming Mode (Win / Copilot / Alt+Tab / Alt+F4 Disable)**: Sends zero USB HID packets to the EC. Synapse implements key suppression entirely in software via its Windows keyboard filter driver / low-level hook.
+- **Windows Dynamic Lighting Handoff**: No EC handoff command is sent. Supported Blade models expose a standard hardware USB HID LampArray interface (Usage Page `0x0059`, Usage `0x0001`, e.g., `MI_03` on Blade 14" 2025), which Windows Dynamic Lighting controls natively whenever Synapse is not running or overriding it.
+- **Keyboard Brightness Hotkeys**: Pressing `Fn + brightness up/down` is handled directly by EC firmware without host software; `0x0303` (`SET_KBD_BRIGHTNESS`) is only needed when setting or syncing brightness from the OS.
