@@ -98,5 +98,22 @@
       <ComponentRef Id="DataDirComponent" />
       <ComponentRef Id="StartMenuShortcutComponent" />
     </Feature>
+
+    <!-- Launch BladeHelper UI in the interactive user's session right after install/upgrade
+         (skipped during uninstall or fully silent /qn installs) -->
+    <CustomAction
+        Id="LaunchBladeHelperUI"
+        FileRef="BladeHelperWinExe"
+        ExeCommand=""
+        Execute="immediate"
+        Impersonate="yes"
+        Return="asyncNoWait" />
+
+    <InstallExecuteSequence>
+      <Custom
+          Action="LaunchBladeHelperUI"
+          After="InstallFinalize"
+          Condition="NOT REMOVE~=&quot;ALL&quot; AND UILevel &gt; 2" />
+    </InstallExecuteSequence>
   </Package>
 </Wix>
