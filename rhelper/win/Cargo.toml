@@ -1,0 +1,26 @@
+[package]
+name = "rhelper-win"
+version.workspace = true
+edition = "2021"
+description = "Windows tray application and Fluent UI for Razer laptops (G-Helper inspired)"
+license = "MIT"
+publish = false
+
+[dependencies]
+env_logger = "0.11"
+librazer = { path = "../../librazer" }
+log = "0.4"
+rhelper-core = { path = "../core" }
+
+[target.'cfg(windows)'.dependencies]
+slint = "1.9"
+tray-icon = "0.19"
+windows-sys = { version = "0.59", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Gdi",
+    "Win32_UI_WindowsAndMessaging",
+    "Win32_System_Threading",
+] }
+
+[target.'cfg(windows)'.build-dependencies]
+slint-build = "1.9"

@@ -1,0 +1,725 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+mod tray;
+
+#[cfg(not(windows))]
+fn main() {
+    eprintln!("rhelper-win is only supported on Windows.");
+}
+
+#[cfg(windows)]
+mod app {
+    use crate::tray::create_tray;
+    use librazer::types::{
+        BatteryChargeLimit, FanMode, FnKeyMode, LogoMode, MaxFanSpeedMode, OneTimeCharge, PerfMode,
+        PowerSource,
+    };
+    use log::{debug, error, warn};
+    use rhelper_core::{ipc, DaemonConfig, DeviceSnapshot, Request, Response};
+    use slint::{CloseRequestResponse, ComponentHandle, SharedString, Timer, TimerMode};
+    use std::cell::Cell;
+    use std::rc::Rc;
+    use std::time::{Duration, Instant};
+    use tray_icon::{menu::MenuEvent, MouseButton, MouseButtonState, TrayIconEvent};
+    use windows_sys::Win32::Foundation::{
+        CloseHandle, GetLastError, ERROR_ALREADY_EXISTS, HANDLE, POINT, RECT, WAIT_OBJECT_0,
+    };
+    use windows_sys::Win32::Graphics::Gdi::{
+        GetMonitorInfoW, MonitorFromPoint, MONITORINFO, MONITOR_DEFAULTTONEAREST,
+    };
+    use windows_sys::Win32::System::Threading::{
+        CreateEventW, CreateMutexW, GetCurrentProcessId, OpenEventW, SetEvent, WaitForSingleObject,
+        EVENT_MODIFY_STATE,
+    };
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        FindWindowW, GetCursorPos, GetForegroundWindow, GetWindowRect, GetWindowThreadProcessId,
+        SetForegroundWindow, SetWindowPos, SystemParametersInfoW, SPI_GETWORKAREA, SWP_NOACTIVATE,
+        SWP_NOSIZE, SWP_NOZORDER,
+    };
+
+    const SINGLE_INSTANCE_MUTEX: &str = "Local\\RHelperWinSingleInstance\0";
+    const SHOW_WINDOW_EVENT: &str = "Local\\RHelperWinShowEvent\0";
+
+    /// Holds the Win32 single-instance mutex and show-signal event for the lifetime of the app.
+    struct SingleInstanceGuard {
+        mutex: HANDLE,
+        show_event: HANDLE,
+    }
+
+    impl SingleInstanceGuard {
+        /// Acquires the single-instance mutex. Returns `Ok(None)` if another instance is already
+        /// running (after signalling it to show its window).
+        fn acquire_or_signal_existing() -> Option<Self> {
+            let mutex_name: Vec<u16> = SINGLE_INSTANCE_MUTEX.encode_utf16().collect();
+            let event_name: Vec<u16> = SHOW_WINDOW_EVENT.encode_utf16().collect();
+            unsafe {
+                let mutex = CreateMutexW(std::ptr::null(), 0, mutex_name.as_ptr());
+                if mutex.is_null() {
+                    return None;
+                }
+                if GetLastError() == ERROR_ALREADY_EXISTS {
+                    let evt = OpenEventW(EVENT_MODIFY_STATE, 0, event_name.as_ptr());
+                    if !evt.is_null() {
+                        SetEvent(evt);
+                        CloseHandle(evt);
+                    }
+                    CloseHandle(mutex);
+                    return None;
+                }
+                let show_event = CreateEventW(std::ptr::null(), 0, 0, event_name.as_ptr());
+                Some(Self { mutex, show_event })
+            }
+        }
+
+        /// Returns true if a second launch signalled us to show the window.
+        fn poll_show_signal(&self) -> bool {
+            if self.show_event.is_null() {
+                return false;
+            }
+            unsafe { WaitForSingleObject(self.show_event, 0) == WAIT_OBJECT_0 }
+        }
+    }
+
+    impl Drop for SingleInstanceGuard {
+        fn drop(&mut self) {
+            unsafe {
+                if !self.show_event.is_null() {
+                    CloseHandle(self.show_event);
+                }
+                if !self.mutex.is_null() {
+                    CloseHandle(self.mutex);
+                }
+            }
+        }
+    }
+
+    /// Returns true if the current process owns the active foreground window.
+    fn is_own_window_foreground() -> bool {
+        unsafe {
+            let hwnd = GetForegroundWindow();
+            if hwnd.is_null() {
+                return false;
+            }
+            let mut pid: u32 = 0;
+            GetWindowThreadProcessId(hwnd, &mut pid);
+            pid == GetCurrentProcessId()
+        }
+    }
+
+    /// Returns the work area (`rcWork`) of the monitor currently containing the cursor
+    /// (falling back to the primary monitor's work area).
+    fn cursor_monitor_work_area() -> Option<RECT> {
+        unsafe {
+            let mut pt = POINT { x: 0, y: 0 };
+            if GetCursorPos(&mut pt) != 0 {
+                let hmon = MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST);
+                if !hmon.is_null() {
+                    let mut info = MONITORINFO {
+                        cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+                        rcMonitor: RECT {
+                            left: 0,
+                            top: 0,
+                            right: 0,
+                            bottom: 0,
+                        },
+                        rcWork: RECT {
+                            left: 0,
+                            top: 0,
+                            right: 0,
+                            bottom: 0,
+                        },
+                        dwFlags: 0,
+                    };
+                    if GetMonitorInfoW(hmon, &mut info) != 0 {
+                        return Some(info.rcWork);
+                    }
+                }
+            }
+            let mut work_area = RECT {
+                left: 0,
+                top: 0,
+                right: 0,
+                bottom: 0,
+            };
+            if SystemParametersInfoW(
+                SPI_GETWORKAREA,
+                0,
+                (&mut work_area as *mut RECT).cast(),
+                0,
+            ) != 0
+            {
+                Some(work_area)
+            } else {
+                None
+            }
+        }
+    }
+
+    /// Positions the popup near the bottom-right corner of the monitor where the tray icon
+    /// was clicked, clamped strictly inside that monitor's work area.
+    fn position_and_focus_window() {
+        let title: Vec<u16> = "RHelper\0".encode_utf16().collect();
+        unsafe {
+            let hwnd = FindWindowW(std::ptr::null(), title.as_ptr());
+            if hwnd.is_null() {
+                return;
+            }
+            let mut win_rect = RECT {
+                left: 0,
+                top: 0,
+                right: 0,
+                bottom: 0,
+            };
+            if let Some(work_area) = cursor_monitor_work_area() {
+                if GetWindowRect(hwnd, &mut win_rect) != 0 {
+                    let win_w = (win_rect.right - win_rect.left).max(100);
+                    let win_h = (win_rect.bottom - win_rect.top).max(100);
+                    let margin = 12;
+                    let x = (work_area.right - win_w - margin)
+                        .clamp(work_area.left, (work_area.right - win_w).max(work_area.left));
+                    let y = (work_area.bottom - win_h - margin)
+                        .clamp(work_area.top, (work_area.bottom - win_h).max(work_area.top));
+                    SetWindowPos(
+                        hwnd,
+                        std::ptr::null_mut(),
+                        x,
+                        y,
+                        0,
+                        0,
+                        SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
+                    );
+                }
+            }
+            SetForegroundWindow(hwnd);
+        }
+    }
+
+    slint::include_modules!();
+
+    fn perf_mode_to_index(mode: PerfMode) -> i32 {
+        match mode {
+            PerfMode::Balanced => 0,
+            PerfMode::Performance => 1,
+            PerfMode::Silent => 2,
+            PerfMode::Custom => 3,
+            PerfMode::BatterySaver => 4,
+            PerfMode::BatteryBalanced => 5,
+        }
+    }
+
+    fn index_to_perf_mode(idx: i32) -> PerfMode {
+        match idx {
+            1 => PerfMode::Performance,
+            2 => PerfMode::Silent,
+            3 => PerfMode::Custom,
+            4 => PerfMode::BatterySaver,
+            5 => PerfMode::BatteryBalanced,
+            _ => PerfMode::Balanced,
+        }
+    }
+
+    fn ac_index_to_perf_mode(idx: i32) -> PerfMode {
+        match idx {
+            1 => PerfMode::Performance,
+            2 => PerfMode::Silent,
+            3 => PerfMode::Custom,
+            _ => PerfMode::Balanced,
+        }
+    }
+
+    fn perf_mode_to_ac_index(mode: PerfMode) -> i32 {
+        match mode {
+            PerfMode::Performance => 1,
+            PerfMode::Silent => 2,
+            PerfMode::Custom => 3,
+            _ => 0,
+        }
+    }
+
+    fn battery_index_to_perf_mode(idx: i32) -> PerfMode {
+        match idx {
+            1 => PerfMode::BatteryBalanced,
+            _ => PerfMode::BatterySaver,
+        }
+    }
+
+    fn perf_mode_to_battery_index(mode: PerfMode) -> i32 {
+        match mode {
+            PerfMode::BatteryBalanced => 1,
+            _ => 0,
+        }
+    }
+
+    fn perf_mode_label(mode: PerfMode) -> &'static str {
+        match mode {
+            PerfMode::Balanced => "Balanced",
+            PerfMode::Performance => "Performance",
+            PerfMode::Silent => "Silent",
+            PerfMode::Custom => "Custom",
+            PerfMode::BatterySaver => "Battery Saver",
+            PerfMode::BatteryBalanced => "Battery Balanced",
+        }
+    }
+
+    fn apply_snapshot(ui: &MainWindow, snap: &DeviceSnapshot) {
+        ui.set_connected(true);
+        ui.set_device_name(SharedString::from(format!("RHelper — {}", snap.device_name)));
+        let fw = snap
+            .firmware
+            .as_deref()
+            .map(|f| format!(" • FW {}", f))
+            .unwrap_or_default();
+        ui.set_device_subtitle(SharedString::from(format!(
+            "{} (PID 0x{:04x}){}",
+            snap.model, snap.pid, fw
+        )));
+        ui.set_power_source(SharedString::from(
+            snap.power_source
+                .map(|p| p.to_string())
+                .unwrap_or_else(|| "Unknown".to_string()),
+        ));
+        ui.set_on_battery(snap.power_source == Some(PowerSource::Battery));
+
+        let (cpu_fan, gpu_fan) = match &snap.fan_rpm_actual {
+            Some(rpms) if rpms.len() >= 2 => (
+                format!("CPU Fan: {} RPM", rpms[0]),
+                format!("GPU Fan: {} RPM", rpms[1]),
+            ),
+            Some(rpms) if rpms.len() == 1 => (
+                format!("Fan: {} RPM", rpms[0]),
+                String::new(),
+            ),
+            _ => ("CPU Fan: --".to_string(), "GPU Fan: --".to_string()),
+        };
+        ui.set_cpu_fan_text(SharedString::from(cpu_fan));
+        ui.set_gpu_fan_text(SharedString::from(gpu_fan));
+
+        ui.set_has_kbd_backlight(snap.features.iter().any(|f| f == "kbd-backlight"));
+        ui.set_has_fn_key_row(snap.features.iter().any(|f| f == "fn-key-row"));
+        ui.set_has_lid_logo(snap.features.iter().any(|f| f == "lid-logo"));
+        ui.set_has_battery_care(snap.features.iter().any(|f| f == "battery-care"));
+        ui.set_has_performance_mode(snap.supported_perf_modes.contains(&PerfMode::Performance));
+        ui.set_has_battery_modes(
+            snap.supported_perf_modes.contains(&PerfMode::BatterySaver)
+                || snap.supported_perf_modes.contains(&PerfMode::BatteryBalanced),
+        );
+
+        if let Some(mode) = snap.perf_mode {
+            ui.set_perf_mode_index(perf_mode_to_index(mode));
+            ui.set_active_mode_label(SharedString::from(perf_mode_label(mode)));
+        }
+        ui.set_fan_manual(snap.fan_mode == Some(FanMode::Manual));
+        ui.set_fan_rpm_min(snap.fan_rpm_range.0 as i32);
+        ui.set_fan_rpm_max(snap.fan_rpm_range.1 as i32);
+        if let Some(rpm) = snap.fan_rpm_target {
+            ui.set_fan_rpm_target(rpm as i32);
+        }
+        ui.set_max_fan_speed(snap.max_fan_speed == Some(MaxFanSpeedMode::Enable));
+
+        ui.set_auto_switch_power(snap.config.auto_switch_power_profile);
+        ui.set_ac_profile_index(perf_mode_to_ac_index(snap.config.ac_perf_mode));
+        ui.set_battery_profile_index(perf_mode_to_battery_index(snap.config.battery_perf_mode));
+
+        if let Some(care) = snap.battery_care {
+            ui.set_battery_care_enabled(care.enabled);
+            ui.set_battery_charge_limit(care.limit as i32);
+        }
+        ui.set_one_time_charge(snap.one_time_charge == Some(OneTimeCharge::Enable));
+
+        if let Some(b) = snap.keyboard_brightness {
+            ui.set_keyboard_brightness(b as i32);
+        }
+        if let Some(fn_key) = snap.fn_key_mode {
+            ui.set_fn_key_index(match fn_key {
+                FnKeyMode::Function => 0,
+                FnKeyMode::Multimedia => 1,
+            });
+        }
+        if let Some(logo) = snap.logo_mode {
+            ui.set_logo_index(match logo {
+                LogoMode::Off => 0,
+                LogoMode::Static => 1,
+                LogoMode::Breathing => 2,
+            });
+        }
+        ui.set_status_message(SharedString::from(""));
+    }
+
+    fn send_and_update(ui: &MainWindow, request: Request) {
+        match ipc::send_default_request(&request) {
+            Ok(Response::Status { snapshot }) => apply_snapshot(ui, &snapshot),
+            Ok(Response::Pong) => {}
+            Ok(Response::Error { message }) => {
+                warn!("Daemon returned error: {}", message);
+                ui.set_status_message(SharedString::from(format!("Error: {}", message)));
+            }
+            Err(e) => {
+                debug!("IPC request failed: {}", e);
+                ui.set_connected(false);
+                ui.set_device_name(SharedString::from("rhelper-daemon offline"));
+                ui.set_status_message(SharedString::from(format!(
+                    "Cannot reach rhelper-daemon ({}). Start rhelper-daemon first.",
+                    e
+                )));
+            }
+        }
+    }
+
+    pub fn run() -> Result<(), Box<dyn std::error::Error>> {
+        env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
+
+        // Single-instance guard: if already running, signal existing instance to show UI and exit
+        let Some(instance_guard) = SingleInstanceGuard::acquire_or_signal_existing() else {
+            return Ok(());
+        };
+
+        let ui = MainWindow::new()?;
+        let (_tray, tray_ids) = create_tray()?;
+
+        // Track when the popup was shown and whether it gained foreground focus
+        let shown_at: Rc<Cell<Option<Instant>>> = Rc::new(Cell::new(None));
+        let ever_focused: Rc<Cell<bool>> = Rc::new(Cell::new(false));
+
+        // Clicking window close (X or Alt+F4) hides to tray instead of quitting
+        let ui_close = ui.as_weak();
+        let shown_close = shown_at.clone();
+        let focused_close = ever_focused.clone();
+        ui.window().on_close_requested(move || {
+            if let Some(win) = ui_close.upgrade() {
+                let _ = win.hide();
+            }
+            shown_close.set(None);
+            focused_close.set(false);
+            CloseRequestResponse::KeepWindowShown
+        });
+
+        {
+            let weak = ui.as_weak();
+            let shown_x = shown_at.clone();
+            let focused_x = ever_focused.clone();
+            ui.on_close_clicked(move || {
+                if let Some(w) = weak.upgrade() {
+                    let _ = w.hide();
+                }
+                shown_x.set(None);
+                focused_x.set(false);
+            });
+        }
+
+        // Wire UI callbacks -> rhelper-daemon IPC
+        {
+            let weak = ui.as_weak();
+            ui.on_refresh_clicked(move || {
+                if let Some(w) = weak.upgrade() {
+                    send_and_update(&w, Request::GetStatus);
+                }
+            });
+        }
+        {
+            let weak = ui.as_weak();
+            ui.on_perf_mode_selected(move |idx| {
+                if let Some(w) = weak.upgrade() {
+                    send_and_update(
+                        &w,
+                        Request::SetPerfMode {
+                            mode: index_to_perf_mode(idx),
+                        },
+                    );
+                }
+            });
+        }
+        {
+            let weak = ui.as_weak();
+            ui.on_fan_mode_toggled(move |manual| {
+                if let Some(w) = weak.upgrade() {
+                    let req = if manual {
+                        Request::SetFan {
+                            mode: FanMode::Manual,
+                            rpm: Some(w.get_fan_rpm_target() as u16),
+                            gpu_rpm: None,
+                        }
+                    } else {
+                        Request::SetFan {
+                            mode: FanMode::Auto,
+                            rpm: None,
+                            gpu_rpm: None,
+                        }
+                    };
+                    send_and_update(&w, req);
+                }
+            });
+        }
+        {
+            let weak = ui.as_weak();
+            ui.on_fan_rpm_changed(move |rpm| {
+                if let Some(w) = weak.upgrade() {
+                    send_and_update(
+                        &w,
+                        Request::SetFan {
+                            mode: FanMode::Manual,
+                            rpm: Some(rpm as u16),
+                            gpu_rpm: None,
+                        },
+                    );
+                }
+            });
+        }
+        {
+            let weak = ui.as_weak();
+            ui.on_max_fan_toggled(move |enable| {
+                if let Some(w) = weak.upgrade() {
+                    send_and_update(
+                        &w,
+                        Request::SetMaxFanSpeed {
+                            mode: if enable {
+                                MaxFanSpeedMode::Enable
+                            } else {
+                                MaxFanSpeedMode::Disable
+                            },
+                        },
+                    );
+                }
+            });
+        }
+        {
+            let weak = ui.as_weak();
+            ui.on_auto_switch_changed(move |enabled, ac_idx, bat_idx| {
+                if let Some(w) = weak.upgrade() {
+                    let config = DaemonConfig {
+                        auto_switch_power_profile: enabled,
+                        ac_perf_mode: ac_index_to_perf_mode(ac_idx),
+                        battery_perf_mode: battery_index_to_perf_mode(bat_idx),
+                        poll_interval_ms: 2000,
+                    };
+                    send_and_update(&w, Request::UpdateConfig { config });
+                }
+            });
+        }
+        {
+            let weak = ui.as_weak();
+            ui.on_battery_care_changed(move |enabled, limit| {
+                if let Some(w) = weak.upgrade() {
+                    let bcl = if enabled {
+                        match BatteryChargeLimit::enabled(limit as u8) {
+                            Ok(v) => v,
+                            Err(e) => {
+                                w.set_status_message(SharedString::from(e.to_string()));
+                                return;
+                            }
+                        }
+                    } else {
+                        BatteryChargeLimit::disabled()
+                    };
+                    send_and_update(&w, Request::SetBatteryCare { limit: bcl });
+                }
+            });
+        }
+        {
+            let weak = ui.as_weak();
+            ui.on_one_time_charge_toggled(move |enable| {
+                if let Some(w) = weak.upgrade() {
+                    send_and_update(
+                        &w,
+                        Request::SetOneTimeCharge {
+                            mode: if enable {
+                                OneTimeCharge::Enable
+                            } else {
+                                OneTimeCharge::Disable
+                            },
+                        },
+                    );
+                }
+            });
+        }
+        {
+            let weak = ui.as_weak();
+            ui.on_keyboard_brightness_changed(move |brightness| {
+                if let Some(w) = weak.upgrade() {
+                    send_and_update(
+                        &w,
+                        Request::SetKeyboardBrightness {
+                            brightness: brightness.clamp(0, 255) as u8,
+                        },
+                    );
+                }
+            });
+        }
+        {
+            let weak = ui.as_weak();
+            ui.on_fn_key_selected(move |idx| {
+                if let Some(w) = weak.upgrade() {
+                    let mode = if idx == 1 {
+                        FnKeyMode::Multimedia
+                    } else {
+                        FnKeyMode::Function
+                    };
+                    send_and_update(&w, Request::SetFnKeyMode { mode });
+                }
+            });
+        }
+        {
+            let weak = ui.as_weak();
+            ui.on_logo_selected(move |idx| {
+                if let Some(w) = weak.upgrade() {
+                    let mode = match idx {
+                        1 => LogoMode::Static,
+                        2 => LogoMode::Breathing,
+                        _ => LogoMode::Off,
+                    };
+                    send_and_update(&w, Request::SetLogoMode { mode });
+                }
+            });
+        }
+
+        // Initial state fetch
+        send_and_update(&ui, Request::GetStatus);
+
+        // Show popup on launch unless started with --minimized / --tray (for login autostart)
+        let start_minimized = std::env::args().any(|a| a == "--minimized" || a == "--tray");
+        if !start_minimized {
+            let _ = ui.show();
+            position_and_focus_window();
+            Timer::single_shot(Duration::from_millis(30), position_and_focus_window);
+            shown_at.set(Some(Instant::now()));
+        }
+
+        // Poll single-instance signal, tray icon, menu events, and outside-click focus loss (50ms)
+        let tray_timer = Timer::default();
+        let ui_tray = ui.as_weak();
+        let shown_tray = shown_at.clone();
+        let focused_tray = ever_focused.clone();
+        tray_timer.start(TimerMode::Repeated, Duration::from_millis(50), move || {
+            // Wake & show if a second launch of rhelper-win.exe signalled us
+            if instance_guard.poll_show_signal() {
+                if let Some(w) = ui_tray.upgrade() {
+                    send_and_update(&w, Request::GetStatus);
+                    let _ = w.show();
+                    position_and_focus_window();
+                    Timer::single_shot(Duration::from_millis(30), position_and_focus_window);
+                    shown_tray.set(Some(Instant::now()));
+                    focused_tray.set(false);
+                }
+            }
+
+            // Auto-hide popup when user clicks outside it (only after it actually gained focus)
+            if let Some(t) = shown_tray.get() {
+                let is_fg = is_own_window_foreground();
+                if is_fg {
+                    focused_tray.set(true);
+                } else if focused_tray.get() && t.elapsed() > Duration::from_millis(200) {
+                    if let Some(w) = ui_tray.upgrade() {
+                        if w.window().is_visible() {
+                            let _ = w.hide();
+                        }
+                    }
+                    shown_tray.set(None);
+                    focused_tray.set(false);
+                }
+            }
+
+            while let Ok(event) = TrayIconEvent::receiver().try_recv() {
+                if let TrayIconEvent::Click {
+                    button: MouseButton::Left,
+                    button_state: MouseButtonState::Up,
+                    ..
+                } = event
+                {
+                    if let Some(w) = ui_tray.upgrade() {
+                        if w.window().is_visible() {
+                            let _ = w.hide();
+                            shown_tray.set(None);
+                            focused_tray.set(false);
+                        } else {
+                            send_and_update(&w, Request::GetStatus);
+                            if let Err(e) = w.show() {
+                                error!("Failed to show window: {}", e);
+                            } else {
+                                position_and_focus_window();
+                                Timer::single_shot(
+                                    Duration::from_millis(30),
+                                    position_and_focus_window,
+                                );
+                                shown_tray.set(Some(Instant::now()));
+                                focused_tray.set(false);
+                            }
+                        }
+                    }
+                }
+            }
+
+            while let Ok(event) = MenuEvent::receiver().try_recv() {
+                let Some(w) = ui_tray.upgrade() else {
+                    continue;
+                };
+                if event.id == tray_ids.show {
+                    send_and_update(&w, Request::GetStatus);
+                    let _ = w.show();
+                    position_and_focus_window();
+                    Timer::single_shot(Duration::from_millis(30), position_and_focus_window);
+                    shown_tray.set(Some(Instant::now()));
+                    focused_tray.set(false);
+                } else if event.id == tray_ids.perf_balanced {
+                    send_and_update(
+                        &w,
+                        Request::SetPerfMode {
+                            mode: PerfMode::Balanced,
+                        },
+                    );
+                } else if event.id == tray_ids.perf_performance {
+                    send_and_update(
+                        &w,
+                        Request::SetPerfMode {
+                            mode: PerfMode::Performance,
+                        },
+                    );
+                } else if event.id == tray_ids.perf_silent {
+                    send_and_update(
+                        &w,
+                        Request::SetPerfMode {
+                            mode: PerfMode::Silent,
+                        },
+                    );
+                } else if event.id == tray_ids.perf_battery_saver {
+                    send_and_update(
+                        &w,
+                        Request::SetPerfMode {
+                            mode: PerfMode::BatterySaver,
+                        },
+                    );
+                } else if event.id == tray_ids.quit {
+                    // Match Razer Synapse exit behavior: BatteryBalanced on battery, Performance on AC
+                    let exit_mode = if w.get_on_battery() {
+                        PerfMode::BatteryBalanced
+                    } else {
+                        PerfMode::Performance
+                    };
+                    let _ = ipc::send_default_request(&Request::SetPerfMode { mode: exit_mode });
+                    let _ = slint::quit_event_loop();
+                }
+            }
+        });
+
+        // Periodic telemetry refresh while running (2.5s)
+        let poll_timer = Timer::default();
+        let ui_poll = ui.as_weak();
+        poll_timer.start(TimerMode::Repeated, Duration::from_millis(2500), move || {
+            if let Some(w) = ui_poll.upgrade() {
+                if w.window().is_visible() {
+                    send_and_update(&w, Request::GetStatus);
+                }
+            }
+        });
+
+        // Keep event loop alive even when window is hidden to tray
+        slint::run_event_loop_until_quit()?;
+        Ok(())
+    }
+}
+
+#[cfg(windows)]
+fn main() {
+    if let Err(e) = app::run() {
+        eprintln!("rhelper-win error: {}", e);
+        std::process::exit(1);
+    }
+}

@@ -1,0 +1,55 @@
+# RHelper Windows UI (`rhelper-win`) — Product Requirements
+
+## Overview
+
+`rhelper-win` is a lightweight Windows system-tray application and popup control panel for Razer Blade laptops, inspired by ASUS G-Helper. It acts as a thin UI client over IPC (`rhelper-core`) connected to the persistent `rhelper-daemon` background service, which owns USB HID communication via `librazer`.
+
+## Window & System Tray Behavior
+
+1. **System Tray Presence**:
+   - Displays a custom Razer-inspired neon-green emblem (distinct non-trademarked interlocking cyber-blade design) in the Windows system tray.
+   - **Left-click** on the tray icon opens/toggles the popup window (never opens the context menu).
+   - **Right-click** on the tray icon opens the context menu (`Show RHelper`, quick performance mode switches, `Exit`).
+2. **Exit Behavior**:
+   - Closing the popup (`×`, `Escape`, or clicking outside) **hides** the window to the tray without exiting.
+   - Choosing **Exit** from the tray menu switches the laptop EC to **Performance** mode (`0x02`) when plugged in or **Battery Balanced** (`0x06`) when on battery (matching Razer Synapse's exit behavior), and terminates `rhelper-win`.
+3. **Single-Instance Enforcement**:
+   - Only one instance of `rhelper-win` may run per user session (enforced via a Win32 named mutex `Local\RHelperWinSingleInstance`).
+   - Launching `rhelper-win.exe` while an instance is already running signals the existing instance (`Local\RHelperWinShowEvent`) to show and focus its popup, then exits immediately without creating duplicate tray icons or windows.
+   - Launching normally opens the popup immediately; launching with `--minimized` or `--tray` starts hidden in the tray for login autostart.
+4. **Frameless Popup & Multi-Monitor Placement**:
+   - Frameless, always-on-top popup (`no-frame: true`) with **no minimize or maximize buttons** — only a compact title bar with a connection status dot, device identity, and a single `×` close button.
+   - All UI sections must fit cleanly inside the popup with **no scrollbar**.
+   - Opens in the bottom-right corner of the **exact monitor** where the tray icon was clicked (via `GetCursorPos` → `MonitorFromPoint` → `GetMonitorInfoW`), clamped strictly inside that monitor's work area (`rcWork`) so it never renders offscreen on multi-monitor or high-DPI setups.
+   - **Click-outside to dismiss**: Clicking anywhere outside the popup hides it back to the tray once it has received foreground focus.
+
+## Visual Design & Theming
+
+1. **G-Helper-Inspired Card & Icon Layout**:
+   - Elevated rounded section cards with inline monochrome vector SVG icons (`Path`) in section headers and mode tiles.
+   - Active mode tiles are highlighted with a 2px semantic accent border, colored icon, and subtle tinted fill (green for Silent / Battery Saver, blue for Balanced / Battery Balanced, red for Performance, amber for Custom).
+   - Live telemetry (CPU Fan RPM, GPU Fan RPM, power source, slider percentages/RPM) updates smoothly without layout jitter.
+2. **Automatic Windows Light / Dark Mode**:
+   - Follows the Windows system theme (`Palette.color-scheme == ColorScheme.dark`) automatically in real time — never hardcoded to dark mode.
+
+## Keyboard Navigation & Accessibility
+
+1. **Full Keyboard Navigability**:
+   - All interactive tiles (`ModeTile`), pill buttons (`PillButton`), sliders, and the close (`×`) button are keyboard-focusable via `Tab` / `Shift+Tab`.
+   - Focused controls display a clear `focus-ring` outline.
+   - Focused tiles and buttons activate on `Enter` or `Space`.
+   - Pressing `Escape` anywhere in the popup dismisses (hides) the window to the tray.
+
+## Functional Controls
+
+1. **Split Plugged-In vs. On-Battery Power Profiles**:
+   - **Plugged In** section (`Silent`, `Balanced`, `Performance`, `Custom`) with right-aligned CPU fan RPM and active power-source badge (`USB-C` / AC) when plugged in.
+   - **On Battery** section (`Battery Saver`, `Battery Balanced`) with right-aligned GPU fan RPM and an `ACTIVE` badge when on battery.
+   - Clearly marks both the currently active EC mode and the remembered default profile for each power state.
+   - Automatic switching between Plugged-In and On-Battery profiles is always active in `rhelper-daemon` (no manual auto-switch toggle needed in the UI).
+2. **Fan Control**:
+   - `Auto`, `Manual`, and `Max Fan` pill buttons plus a live-preview RPM slider bounded by the device's EC-reported `fan_rpm_range` (`0x0d83`, e.g., 2300–5700 RPM).
+3. **Battery Health Optimizer** *(shown when supported)*:
+   - `Limit: On/Off` and `One-Time 100%` pill toggles plus a 50–80% (step 5%) charge-limit slider.
+4. **Laptop Keyboard & Lid Logo** *(shown per supported features)*:
+   - Keyboard backlight brightness slider (0–100%), right-aligned `FN-Lock` (`F1–F12` vs. `Media`) pill toggle, and Lid Logo mode pills (`Off`, `Static`, `Breathing`).

@@ -5,6 +5,7 @@ members = [
     "bhelper",
     "rhelper/core",
     "rhelper/daemon",
+    "rhelper/win",
 ]
 
 [workspace.package]
