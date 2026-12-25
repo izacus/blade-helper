@@ -563,7 +563,10 @@ pub fn get_lights_always_on(device: &Device) -> Result<LightsAlwaysOn> {
     args[0].try_into()
 }
 
-/// Sets whether lights stay on when the laptop is closed/sleeping.
+/// Sets whether lights stay on when the laptop is closed/sleeping (`0x0004` / Razer `SET_DEVICE_MODE`).
+///
+/// Note: `0x03` (`Enable`) places the Razer EC into Driver/Synapse mode (which suppresses
+/// hardware `Fn` hotkeys unless Synapse is running); `0x00` (`Disable`) is Normal mode.
 pub fn set_lights_always_on(device: &Device, lights_always_on: LightsAlwaysOn) -> Result<()> {
     let args = &[lights_always_on as u8, 0];
     let response = device.send(Packet::new(cmd::SET_LIGHTS_ALWAYS_ON, args))?;
@@ -571,6 +574,22 @@ pub fn set_lights_always_on(device: &Device, lights_always_on: LightsAlwaysOn) -
         return Err(RazerError::ResponseMismatch);
     }
     Ok(())
+}
+
+/// Ensures the Razer EC is in Normal device mode (`0x0004` = `0x00`) rather than Synapse
+/// Driver mode (`0x03`), so hardware `Fn` combos (volume, screen/keyboard brightness) work
+/// natively without Razer Synapse running.
+///
+/// Returns `Ok(true)` if the device was in Driver mode and switched back to Normal mode,
+/// or `Ok(false)` if it was already in Normal mode.
+pub fn ensure_normal_device_mode(device: &Device) -> Result<bool> {
+    if get_lights_always_on(device)? == LightsAlwaysOn::Enable {
+        debug!("Razer EC is in Driver mode (0x03); switching to Normal mode (0x00)");
+        set_lights_always_on(device, LightsAlwaysOn::Disable)?;
+        Ok(true)
+    } else {
+        Ok(false)
+    }
 }
 
 /// Gets the current power source / charger type (`0x078c`).

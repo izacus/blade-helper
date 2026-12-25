@@ -1,8 +1,14 @@
 use librazer::command;
 use librazer::device::Device;
-use librazer::types::{FanMode, FanZone, LogoMode, PerfMode, PowerSource};
+use librazer::types::{FanMode, FanZone, LightsAlwaysOn, LogoMode, PerfMode, PowerSource};
 use log::{debug, info, warn};
 use rhelper_core::{DaemonConfig, DeviceSnapshot, Request, Response};
+
+/// Returns `true` when the EC device mode (`0x0084`) is in Synapse Driver mode (`0x03`)
+/// and should be reset to Normal mode (`0x00`) so hardware `Fn` hotkeys work natively.
+pub fn needs_normal_device_mode_reset(current: Option<LightsAlwaysOn>) -> bool {
+    matches!(current, Some(LightsAlwaysOn::Enable))
+}
 
 /// Action to take for the lid logo light on a power-source transition.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -269,8 +275,28 @@ impl DeviceController {
         self.last_power_source = Some(current);
     }
 
-    /// Reconciles all daemon-managed EC states (performance mode for the current power
-    /// source and lid logo state) on startup or after waking from sleep/hibernate.
+    fn ensure_normal_mode(dev: &Device, reason: &str) {
+        match command::ensure_normal_device_mode(dev) {
+            Ok(true) => {
+                info!(
+                    "Razer EC was in Driver mode (0x03) on {}; switched to Normal mode (0x00)",
+                    reason
+                );
+            }
+            Ok(false) => {
+                debug!("Razer EC already in Normal mode (0x00) on {}", reason);
+            }
+            Err(e) => {
+                debug!(
+                    "Could not ensure Normal device mode (0x0084/0x0004) on {} (ignored): {}",
+                    reason, e
+                );
+            }
+        }
+    }
+
+    /// Reconciles all daemon-managed EC states (Normal device mode, performance mode for
+    /// the current power source, and lid logo state) on startup or after waking from sleep/hibernate.
     pub fn reconcile_state(&mut self, reason: &str) {
         if !self.try_connect() {
             debug!(
@@ -283,6 +309,7 @@ impl DeviceController {
             Some(d) => d,
             None => return,
         };
+        Self::ensure_normal_mode(dev, reason);
         let current = match command::get_power_source(dev) {
             Ok(p) => p,
             Err(e) => {
@@ -352,6 +379,7 @@ impl DeviceController {
             return Err("No Razer laptop detected".to_string());
         }
         let dev = self.device.as_ref().unwrap();
+        Self::ensure_normal_mode(dev, "shutdown");
         let on_battery = command::get_power_source(dev)
             .ok()
             .or(self.last_power_source)

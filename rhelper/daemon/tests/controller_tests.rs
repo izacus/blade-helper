@@ -1,8 +1,8 @@
-use librazer::types::{LogoMode, PerfMode, PowerSource};
+use librazer::types::{LightsAlwaysOn, LogoMode, PerfMode, PowerSource};
 use rhelper_core::DaemonConfig;
 use rhelper_daemon::controller::{
-    lid_logo_action_for_resume, lid_logo_action_for_transition, target_mode_for_resume,
-    target_mode_for_transition,
+    lid_logo_action_for_resume, lid_logo_action_for_transition, needs_normal_device_mode_reset,
+    target_mode_for_resume, target_mode_for_transition,
 };
 
 #[test]
@@ -176,4 +176,13 @@ fn test_lid_logo_action_for_resume() {
         lid_logo_action_for_resume(PowerSource::UsbC, Some(LogoMode::Static), &cfg_clean),
         None
     );
+}
+
+#[test]
+fn test_needs_normal_device_mode_reset() {
+    assert!(needs_normal_device_mode_reset(Some(LightsAlwaysOn::Enable)));
+    assert!(!needs_normal_device_mode_reset(Some(
+        LightsAlwaysOn::Disable
+    )));
+    assert!(!needs_normal_device_mode_reset(None));
 }
