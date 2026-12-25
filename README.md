@@ -181,8 +181,12 @@ Read about the USB HID protocol and reverse engineering process in [data/README.
 ## Acknowledgments
 
 - [stvnksslr/razer-laptop-tools](https://github.com/stvnksslr/razer-laptop-tools) — the upstream project this repository is forked from
-- [Fatalution/r-helper](https://github.com/Fatalution/r-helper) & [CPUnity/CPUnity-R-Helper](https://github.com/CPUnity/CPUnity-R-Helper) — additional Razer Blade device descriptors
+- [Fatalution/r-helper](https://github.com/Fatalution/r-helper), [CPUnity/CPUnity-R-Helper](https://github.com/CPUnity/CPUnity-R-Helper), [Hidden61ade/r-helper](https://github.com/Hidden61ade/r-helper), [sqmagellan/razer-ctl](https://github.com/sqmagellan/razer-ctl), [blauzim/razer-ctl](https://github.com/blauzim/razer-ctl), [chardidathing/razer-ctl](https://github.com/chardidathing/razer-ctl), and [LuShen2022/razer-laptop-tools-patched](https://github.com/LuShen2022/razer-laptop-tools-patched) — additional Razer Blade device descriptors
 - [tdakhran](https://github.com/tdakhran) who created the first version of the tool
 - [razer-ctl](https://github.com/tdakhran/razer-ctl) the original project that did the reverse engineering
 - [openrazer](https://github.com/openrazer) for [Reverse-Engineering-USB-Protocol](https://github.com/openrazer/openrazer/wiki/Reverse-Engineering-USB-Protocol)
 - [Razer-Linux](https://github.com/Razer-Linux/razer-laptop-control-no-dkms) for USB HID protocol implementation
+
+## License
+
+All source code in this repository is licensed under the [MIT License](LICENSE). Prebuilt `bladehelper.exe` binaries and Windows MSI installers statically link the [Slint](https://slint.dev/) UI toolkit under `GPL-3.0-only` and are distributed under the GNU General Public License v3.0.

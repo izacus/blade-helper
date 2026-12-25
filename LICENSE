@@ -1,6 +1,8 @@
 MIT License
 
 Copyright (c) 2024 Tarek Dakhran
+Copyright (c) 2025 Steven Kessler
+Copyright (c) 2026 Jernej Virag
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal
@@ -19,3 +21,14 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+---
+
+Third-Party Binary Distribution Notice:
+
+All original source code in this repository is licensed under the MIT License
+above. Prebuilt `bladehelper.exe` binaries and Windows MSI installers statically
+link the Slint UI toolkit (https://slint.dev/) under the GNU General Public
+License v3.0 (GPL-3.0-only), and are therefore distributed under GPL-3.0-only.
+Complete corresponding source code is available at:
+https://github.com/izacus/blade-helper

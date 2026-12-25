@@ -21,7 +21,7 @@ fn main() {
             res.set("CompanyName", "razer-laptop-tools");
             res.set(
                 "LegalCopyright",
-                "Copyright (c) razer-laptop-tools contributors (MIT License)",
+                "Copyright (c) 2024-2026 BladeHelper contributors (MIT source; binary GPL-3.0 via Slint)",
             );
             res.set("OriginalFilename", "bladehelper.exe");
             res.set("InternalName", "bladehelper");

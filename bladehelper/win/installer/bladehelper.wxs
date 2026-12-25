@@ -59,6 +59,9 @@
               Id="BladeHelperWinExe"
               Source="$(var.BinDir)\bladehelper.exe"
               KeyPath="yes" />
+          <File
+              Id="BladeHelperLicense"
+              Source="$(var.RepoRoot)\LICENSE" />
           <!-- Start BladeHelper minimized in the system tray for all users at login -->
           <RegistryValue
               Root="HKLM"

@@ -69,6 +69,7 @@ Write-Host "Building MSI -> $outMsi" -ForegroundColor Cyan
     -d "ProductVersion=$productVersion" `
     -d "BinDir=$binDir" `
     -d "AssetsDir=$assetsDir" `
+    -d "RepoRoot=$repoRoot" `
     -o $outMsi
 
 if ($LASTEXITCODE -ne 0) {
