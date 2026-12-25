@@ -117,6 +117,36 @@ pub fn print_probe_report(report: &ProbeReport) {
             "No (new device)".yellow()
         }
     );
+    let ac_modes: Vec<String> = report
+        .perf_modes
+        .iter()
+        .filter(|m| !matches!(m, PerfMode::BatterySaver | PerfMode::BatteryBalanced))
+        .map(|m| format!("{:?}", m))
+        .collect();
+    let bat_modes: Vec<String> = report
+        .perf_modes
+        .iter()
+        .filter(|m| matches!(m, PerfMode::BatterySaver | PerfMode::BatteryBalanced))
+        .map(|m| format!("{:?}", m))
+        .collect();
+    println!(
+        "  {} {}",
+        "AC Profiles:".dimmed(),
+        if ac_modes.is_empty() {
+            "(none)".to_string()
+        } else {
+            ac_modes.join(", ")
+        }
+    );
+    println!(
+        "  {} {}",
+        "Battery Profiles:".dimmed(),
+        if bat_modes.is_empty() {
+            "(none)".to_string()
+        } else {
+            bat_modes.join(", ")
+        }
+    );
 
     println!();
     println!("{}", "Feature Probes:".bold().cyan());

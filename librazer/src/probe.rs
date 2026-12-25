@@ -3,7 +3,7 @@ use crate::descriptor::SUPPORTED;
 use crate::device::Device;
 use crate::error::{RazerError, Result};
 use crate::feature;
-use crate::types::FanZone;
+use crate::types::{FanZone, PerfMode};
 
 use log::debug;
 use serde::Serialize;
@@ -104,6 +104,9 @@ pub struct ProbeReport {
     pub power_source: Option<String>,
     pub device_mode: Option<String>,
     pub hid_interfaces: Vec<HidInterfaceInfo>,
+    pub perf_modes: Vec<PerfMode>,
+    pub exit_perf_mode_ac: PerfMode,
+    pub exit_perf_mode_battery: PerfMode,
     pub features: Vec<&'static str>,
     pub probes: Vec<FeatureProbe>,
     pub already_supported: bool,
@@ -118,16 +121,68 @@ impl ProbeReport {
                 features_lines.push_str(&format!("        {},\n", const_path));
             }
         }
+        let mut modes_lines = String::new();
+        for m in &self.perf_modes {
+            modes_lines.push_str(&format!("        PerfMode::{:?},\n", m));
+        }
         format!(
-            "Descriptor {{\n    model_number_prefix: \"{}\",\n    name: \"{}\",\n    pid: 0x{:04x},\n    features: &[\n{}    ],\n    fan_rpm_range: ({}, {}),\n    // Verify supported modes on your model (2025+ Blades also support Performance, BatterySaver, BatteryBalanced)\n    perf_modes: &[PerfMode::Silent, PerfMode::Balanced, PerfMode::Custom],\n    exit_perf_mode_ac: PerfMode::Balanced,\n    exit_perf_mode_battery: PerfMode::Balanced,\n}},",
+            "Descriptor {{\n    model_number_prefix: \"{}\",\n    name: \"{}\",\n    pid: 0x{:04x},\n    features: &[\n{}    ],\n    fan_rpm_range: ({}, {}),\n    perf_modes: &[\n{}    ],\n    exit_perf_mode_ac: PerfMode::{:?},\n    exit_perf_mode_battery: PerfMode::{:?},\n}},",
             suggested_model_prefix(&self.model),
             self.device_name.replace('"', "\\\""),
             self.pid,
             features_lines,
             self.fan_rpm_range.0,
             self.fan_rpm_range.1,
+            modes_lines,
+            self.exit_perf_mode_ac,
+            self.exit_perf_mode_battery,
         )
     }
+}
+
+fn infer_perf_modes(
+    matched: Option<&crate::descriptor::Descriptor>,
+    current_perf: Option<PerfMode>,
+    is_modern_ec: bool,
+) -> (Vec<PerfMode>, PerfMode, PerfMode) {
+    if let Some(d) = matched {
+        return (
+            d.perf_modes.to_vec(),
+            d.exit_perf_mode_ac,
+            d.exit_perf_mode_battery,
+        );
+    }
+    let (mut modes, exit_ac, exit_bat) = if is_modern_ec {
+        (
+            vec![
+                PerfMode::Silent,
+                PerfMode::Balanced,
+                PerfMode::Performance,
+                PerfMode::Custom,
+                PerfMode::BatterySaver,
+                PerfMode::BatteryBalanced,
+            ],
+            PerfMode::Performance,
+            PerfMode::BatteryBalanced,
+        )
+    } else {
+        (
+            vec![
+                PerfMode::Silent,
+                PerfMode::Balanced,
+                PerfMode::Custom,
+                PerfMode::BatterySaver,
+            ],
+            PerfMode::Balanced,
+            PerfMode::Balanced,
+        )
+    };
+    if let Some(active) = current_perf {
+        if !modes.contains(&active) {
+            modes.push(active);
+        }
+    }
+    (modes, exit_ac, exit_bat)
 }
 
 /// Probes any connected Razer laptop (recognized or unrecognized) and builds a detailed
@@ -297,7 +352,7 @@ pub fn probe_device() -> Result<ProbeReport> {
                 }
 
                 // perf (+ cpu/gpu boost readback)
-                match command::get_perf_mode(&device) {
+                let current_perf = match command::get_perf_mode(&device) {
                     Ok((perf, fan)) => {
                         features.push(feature::PERF);
                         let cpu_note = command::get_cpu_boost(&device)
@@ -311,13 +366,17 @@ pub fn probe_device() -> Result<ProbeReport> {
                             supported: true,
                             detail: format!("{:?} (Fan: {:?}{}{})", perf, fan, cpu_note, gpu_note),
                         });
+                        Some(perf)
                     }
-                    Err(e) => probes.push(FeatureProbe {
-                        feature: feature::PERF,
-                        supported: false,
-                        detail: e.to_string(),
-                    }),
-                }
+                    Err(e) => {
+                        probes.push(FeatureProbe {
+                            feature: feature::PERF,
+                            supported: false,
+                            detail: e.to_string(),
+                        });
+                        None
+                    }
+                };
 
                 // device-mode (0x0084 / lights-always-on)
                 probes.push(FeatureProbe {
@@ -328,9 +387,15 @@ pub fn probe_device() -> Result<ProbeReport> {
                         .unwrap_or_else(|| "0x0084 unsupported".to_string()),
                 });
 
-                let already_supported = SUPPORTED
+                let matched_desc = SUPPORTED
                     .iter()
-                    .any(|d| d.pid == *pid || model.starts_with(d.model_number_prefix));
+                    .find(|d| d.pid == *pid || model.starts_with(d.model_number_prefix));
+                let already_supported = matched_desc.is_some();
+                let is_modern_ec = fan_rpm_range_probed
+                    || features.contains(&feature::FNKEYROW)
+                    || features.contains(&feature::KBDRGB);
+                let (perf_modes, exit_perf_mode_ac, exit_perf_mode_battery) =
+                    infer_perf_modes(matched_desc, current_perf, is_modern_ec);
 
                 return Ok(ProbeReport {
                     device_name,
@@ -344,6 +409,9 @@ pub fn probe_device() -> Result<ProbeReport> {
                     power_source,
                     device_mode,
                     hid_interfaces,
+                    perf_modes,
+                    exit_perf_mode_ac,
+                    exit_perf_mode_battery,
                     features,
                     probes,
                     already_supported,
@@ -381,6 +449,16 @@ mod tests {
                 usage_page: 0xff00,
                 usage: 0x0001,
             }],
+            perf_modes: vec![
+                PerfMode::Silent,
+                PerfMode::Balanced,
+                PerfMode::Performance,
+                PerfMode::Custom,
+                PerfMode::BatterySaver,
+                PerfMode::BatteryBalanced,
+            ],
+            exit_perf_mode_ac: PerfMode::Performance,
+            exit_perf_mode_battery: PerfMode::BatteryBalanced,
             features: vec![feature::BATTERYCARE, feature::FAN, feature::PERF],
             probes: vec![],
             already_supported: false,
@@ -393,6 +471,10 @@ mod tests {
         assert!(snippet.contains("feature::FAN,"));
         assert!(snippet.contains("feature::PERF,"));
         assert!(snippet.contains("fan_rpm_range: (2300, 5700)"));
+        assert!(snippet.contains("PerfMode::BatterySaver,"));
+        assert!(snippet.contains("PerfMode::BatteryBalanced,"));
+        assert!(snippet.contains("exit_perf_mode_ac: PerfMode::Performance,"));
+        assert!(snippet.contains("exit_perf_mode_battery: PerfMode::BatteryBalanced,"));
 
         assert_eq!(suggested_model_prefix("RZ09-05306"), "RZ09-0530");
         assert_eq!(suggested_model_prefix("RZ09-0482"), "RZ09-0482");
