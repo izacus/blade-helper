@@ -24,13 +24,13 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y libudev-dev pkg-config
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-      - name: Build release binaries
-        run: cargo build --release --package bhelper --package bladehelper-daemon
+      - name: Build release binary (bhelper)
+        run: cargo build --release --package bhelper
       - name: Stage Linux artifacts
         run: |
           mkdir -p dist
-          cp target/release/bhelper dist/bhelper-linux-amd64
-          cp target/release/bladehelper-daemon dist/bladehelper-daemon-linux-amd64
+          BHELPER_VER=$(grep -m1 '^version = "' Cargo.toml | sed -E 's/.*"([^"]+)".*/\1/')
+          cp target/release/bhelper "dist/bhelper-${BHELPER_VER}-linux-amd64"
       - name: Upload Linux release artifacts
         uses: actions/upload-artifact@v7
         with:
@@ -58,9 +58,11 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path dist | Out-Null
-          Copy-Item target\release\bhelper.exe dist\bhelper-windows-x64.exe
-          Copy-Item target\release\bladehelper-daemon.exe dist\bladehelper-daemon-windows-x64.exe
-          Copy-Item target\release\bladehelper-win.exe dist\bladehelper-win-windows-x64.exe
+          $bhelperVer = (Select-String -Path Cargo.toml -Pattern '^\s*version\s*=\s*"([^"]+)"' | Select-Object -First 1).Matches[0].Groups[1].Value
+          $bhVer = (Select-String -Path bladehelper\win\Cargo.toml -Pattern '^\s*version\s*=\s*"([^"]+)"' | Select-Object -First 1).Matches[0].Groups[1].Value
+          Copy-Item target\release\bhelper.exe "dist\bhelper-$bhelperVer-windows-x64.exe"
+          Copy-Item target\release\bladehelper-daemon.exe "dist\bladehelper-daemon-$bhVer-windows-x64.exe"
+          Copy-Item target\release\bladehelper.exe "dist\bladehelper-$bhVer-windows-x64.exe"
           Copy-Item target\release\BladeHelper-*-x64.msi dist\
       - name: Upload Windows release artifacts
         uses: actions/upload-artifact@v7

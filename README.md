@@ -46,7 +46,7 @@ Don't see your laptop? See [Adding Support for Your Laptop](#adding-support-for-
 - **Laptop Display**: switch between 60Hz and max refresh rate (e.g. 120Hz) and toggle Windows 11 Dynamic Refresh Rate (DRR) on supported internal panels
 - **Keyboard & Lighting**: backlight brightness, Top Row (`F1–F12` vs `Media`) switch, shortcut to Windows Dynamic Lighting, Lid Logo control (`Off`, `Static`, `Breathing`), and *"Disable lid logo on battery"* with automatic restore on AC
 - **Native Windows 11 Look & Feel**: automatic Light/Dark mode + Windows accent color, rounded flyout corners, capability-gated sections, full keyboard navigation & UIA accessibility, single-instance guard
-- **Secured Windows Service**: runs as `LocalSystem` with machine-wide config in `%ProgramData%\bladehelper\daemon.toml` (protected `SYSTEM` + `Administrators` ACL) and a hardened Medium-IL named pipe verifying `bladehelper-win.exe` peer processes
+- **Secured Windows Service**: runs as `LocalSystem` with machine-wide config in `%ProgramData%\bladehelper\daemon.toml` (protected `SYSTEM` + `Administrators` ACL) and a hardened Medium-IL named pipe verifying `bladehelper.exe` peer processes
 
 See [bladehelper/win/REQUIREMENTS.md](bladehelper/win/REQUIREMENTS.md) for the full specification.
 
@@ -58,7 +58,7 @@ Download `BladeHelper-<version>-x64.msi` from [GitHub Releases](../../releases),
 .\bladehelper\win\installer\package-msi.ps1
 ```
 
-The MSI installs `bladehelper-daemon.exe` and `bladehelper-win.exe` to `C:\Program Files\BladeHelper\`, registers and starts `BladeHelperDaemon` as an automatic Windows Service, and adds an all-users login autostart entry (`--minimized`) plus Start Menu shortcut.
+The MSI installs `bladehelper-daemon.exe` and `bladehelper.exe` to `C:\Program Files\BladeHelper\`, registers and starts `BladeHelperDaemon` as an automatic Windows Service, and adds an all-users login autostart entry (`--minimized`) plus Start Menu shortcut.
 
 ## BHelper (`blade-helper` CLI)
 

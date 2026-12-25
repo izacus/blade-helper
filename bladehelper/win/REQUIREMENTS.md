@@ -15,10 +15,10 @@
    - Choosing **Exit** from the tray menu asks `bladehelper-daemon` (`RestoreExitMode`) to switch the laptop EC to the device `Descriptor`'s configured exit mode for the current power source (e.g., **Performance** on AC / **Battery Balanced** on battery for Blade 14 2025, matching Razer Synapse), and terminates `bladehelper-win`.
    - Stopping `bladehelper-daemon` (via Windows Service `Stop`/`Shutdown` or `Ctrl+C` in foreground mode) performs the same graceful shutdown: wakes the IPC listener immediately, stops power monitoring, restores the descriptor's exit mode for the current power source, and exits cleanly.
    - When `bladehelper-daemon` runs as a `LocalSystem` Windows Service, its named pipe uses a protected DACL + Medium Mandatory Integrity Label (`D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;FRFW;;;IU)S:(ML;;NW;;;ME)`) so non-elevated `bladehelper-win` desktop sessions (both local console and Remote Desktop) can communicate with it while blocking Low-integrity/sandboxed apps, other background services, and network clients.
-   - On every accepted IPC connection on Windows, `bladehelper-daemon` verifies the peer client process via `GetNamedPipeClientProcessId` + `QueryFullProcessImageNameW` and only allows `bladehelper-win.exe` (or `bladehelper-daemon.exe` for shutdown wakeups) located in the same directory as the daemon executable.
+   - On every accepted IPC connection on Windows, `bladehelper-daemon` verifies the peer client process via `GetNamedPipeClientProcessId` + `QueryFullProcessImageNameW` and only allows `bladehelper.exe` (or `bladehelper-daemon.exe` for shutdown wakeups) located in the same directory as the daemon executable.
 3. **Single-Instance Enforcement**:
    - Only one instance of `bladehelper-win` may run per user session (enforced via a Win32 named mutex `Local\BladeHelperWinSingleInstance`).
-   - Launching `bladehelper-win.exe` while an instance is already running signals the existing instance (`Local\BladeHelperWinShowEvent`) to show and focus its popup, then exits immediately without creating duplicate tray icons or windows.
+   - Launching `bladehelper.exe` while an instance is already running signals the existing instance (`Local\BladeHelperWinShowEvent`) to show and focus its popup, then exits immediately without creating duplicate tray icons or windows.
    - Launching normally opens the popup immediately; launching with `--minimized` or `--tray` starts hidden in the tray for login autostart.
 4. **Frameless Popup & Multi-Monitor Placement**:
    - Frameless, always-on-top popup (`no-frame: true`) with **no minimize or maximize buttons** — only a compact title bar with a connection status dot, device identity, and a single `×` close button.
@@ -94,8 +94,8 @@ Power efficiency is a **core design goal** of both `bladehelper-daemon` and `bla
 ## Installation & Packaging (Windows MSI)
 
 1. **Per-Machine MSI Installer** (`bladehelper/win/installer/bladehelper.wxs`, packaged via `bladehelper/win/installer/package-msi.ps1` using WiX v4+):
-   - Installs `bladehelper-daemon.exe` and `bladehelper-win.exe` side-by-side into `C:\Program Files\BladeHelper\`.
+   - Installs `bladehelper-daemon.exe` and `bladehelper.exe` side-by-side into `C:\Program Files\BladeHelper\`.
    - Registers and starts `BladeHelperDaemon` ("BladeHelper Daemon") as an auto-start `LocalSystem` Windows Service (`--service`), and cleanly stops/removes it on upgrade or uninstall.
    - Pre-creates `%ProgramData%\bladehelper` for machine-wide configuration.
-   - Adds a Start Menu shortcut (`BladeHelper`) with `bladehelper.ico` and registers `HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Run\BladeHelper` (`"C:\Program Files\BladeHelper\bladehelper-win.exe" --minimized`) so the tray app launches automatically for all users on login.
+   - Adds a Start Menu shortcut (`BladeHelper`) with `bladehelper.ico` and registers `HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Run\BladeHelper` (`"C:\Program Files\BladeHelper\bladehelper.exe" --minimized`) so the tray app launches automatically for all users on login.
    - Supports clean in-place upgrades (`MajorUpgrade`).

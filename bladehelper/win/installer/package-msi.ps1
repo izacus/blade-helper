@@ -19,15 +19,19 @@ param(
 $ErrorActionPreference = "Stop"
 
 $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..\..\..")).Path
-$cargoToml = Join-Path $repoRoot "Cargo.toml"
+$bladeHelperCargoToml = Join-Path $repoRoot "bladehelper\win\Cargo.toml"
+$rootCargoToml = Join-Path $repoRoot "Cargo.toml"
 $wxsPath = Join-Path $PSScriptRoot "bladehelper.wxs"
 $assetsDir = Join-Path $repoRoot "bladehelper\win\assets"
 $binDir = Join-Path $repoRoot "target\release"
 
-# Read workspace version from root Cargo.toml
-$versionMatch = Select-String -Path $cargoToml -Pattern '^\s*version\s*=\s*"([^"]+)"' | Select-Object -First 1
+# Read BladeHelper version from bladehelper/win/Cargo.toml (falling back to workspace Cargo.toml)
+$versionMatch = Select-String -Path $bladeHelperCargoToml -Pattern '^\s*version\s*=\s*"([^"]+)"' | Select-Object -First 1
 if (-not $versionMatch) {
-    throw "Could not determine workspace version from $cargoToml"
+    $versionMatch = Select-String -Path $rootCargoToml -Pattern '^\s*version\s*=\s*"([^"]+)"' | Select-Object -First 1
+}
+if (-not $versionMatch) {
+    throw "Could not determine BladeHelper version from $bladeHelperCargoToml or $rootCargoToml"
 }
 $productVersion = $versionMatch.Matches[0].Groups[1].Value
 Write-Host "Packaging BladeHelper v$productVersion (x64)..." -ForegroundColor Cyan
@@ -46,7 +50,7 @@ if (-not $SkipBuild) {
 }
 
 $daemonExe = Join-Path $binDir "bladehelper-daemon.exe"
-$winExe = Join-Path $binDir "bladehelper-win.exe"
+$winExe = Join-Path $binDir "bladehelper.exe"
 if (-not (Test-Path $daemonExe) -or -not (Test-Path $winExe)) {
     throw "Release binaries not found in $binDir. Run without -SkipBuild first."
 }

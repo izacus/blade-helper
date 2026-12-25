@@ -18,8 +18,8 @@ fn main() {
                 "LegalCopyright",
                 "Copyright (c) razer-laptop-tools contributors (MIT License)",
             );
-            res.set("OriginalFilename", "bladehelper-win.exe");
-            res.set("InternalName", "bladehelper-win");
+            res.set("OriginalFilename", "bladehelper.exe");
+            res.set("InternalName", "bladehelper");
             res.set(
                 "Comments",
                 "Open-source Razer Blade laptop control panel (https://github.com/izacus/razer-laptop-tools)",

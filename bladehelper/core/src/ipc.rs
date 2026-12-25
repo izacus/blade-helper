@@ -199,12 +199,12 @@ pub fn is_authorized_client_exe(daemon_exe: &Path, client_exe: &Path) -> bool {
 
     #[cfg(windows)]
     {
-        client_name.eq_ignore_ascii_case("bladehelper-win.exe")
+        client_name.eq_ignore_ascii_case("bladehelper.exe")
             || client_name.eq_ignore_ascii_case("bladehelper-daemon.exe")
     }
     #[cfg(not(windows))]
     {
-        client_name == "bladehelper-win" || client_name == "bladehelper-daemon"
+        client_name == "bladehelper" || client_name == "bladehelper-daemon"
     }
 }
 

@@ -1,10 +1,14 @@
 [package]
 name = "bladehelper-win"
-version.workspace = true
+version = "1.0.0"
 edition = "2021"
 description = "Windows tray application and Fluent UI for Razer laptops (G-Helper inspired)"
 license = "MIT"
 publish = false
+
+[[bin]]
+name = "bladehelper"
+path = "src/main.rs"
 
 [dependencies]
 env_logger = "0.11"

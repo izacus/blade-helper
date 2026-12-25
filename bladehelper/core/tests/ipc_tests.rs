@@ -46,15 +46,15 @@ fn test_is_authorized_client_exe() {
         let daemon = Path::new(r"C:\Program Files\BladeHelper\bladehelper-daemon.exe");
         assert!(is_authorized_client_exe(
             daemon,
-            Path::new(r"C:\Program Files\BladeHelper\bladehelper-win.exe")
+            Path::new(r"C:\Program Files\BladeHelper\bladehelper.exe")
         ));
         assert!(is_authorized_client_exe(
             daemon,
-            Path::new(r"c:\program files\bladehelper\BladeHelper-Win.EXE")
+            Path::new(r"c:\program files\bladehelper\BladeHelper.EXE")
         ));
         assert!(is_authorized_client_exe(
             daemon,
-            Path::new(r"\\?\C:\Program Files\BladeHelper\bladehelper-win.exe")
+            Path::new(r"\\?\C:\Program Files\BladeHelper\bladehelper.exe")
         ));
         assert!(is_authorized_client_exe(
             daemon,
@@ -63,7 +63,7 @@ fn test_is_authorized_client_exe() {
         // Wrong directory
         assert!(!is_authorized_client_exe(
             daemon,
-            Path::new(r"C:\Temp\bladehelper-win.exe")
+            Path::new(r"C:\Temp\bladehelper.exe")
         ));
         // Unrelated executables
         assert!(!is_authorized_client_exe(
@@ -81,7 +81,7 @@ fn test_is_authorized_client_exe() {
         let daemon = Path::new("/usr/bin/bladehelper-daemon");
         assert!(is_authorized_client_exe(
             daemon,
-            Path::new("/usr/bin/bladehelper-win")
+            Path::new("/usr/bin/bladehelper")
         ));
         assert!(is_authorized_client_exe(
             daemon,
@@ -89,7 +89,7 @@ fn test_is_authorized_client_exe() {
         ));
         assert!(!is_authorized_client_exe(
             daemon,
-            Path::new("/tmp/bladehelper-win")
+            Path::new("/tmp/bladehelper")
         ));
         assert!(!is_authorized_client_exe(
             daemon,
