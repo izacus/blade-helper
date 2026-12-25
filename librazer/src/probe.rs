@@ -41,17 +41,45 @@ fn read_device_name() -> Option<String> {
     None
 }
 
-/// Checks whether a HID LampArray interface (Usage Page 0x0059) exists for this PID.
-fn has_hid_lamparray(pid: u16) -> bool {
-    hidapi::HidApi::new()
+/// Summary of a single USB HID interface exposed by the detected Razer PID.
+#[derive(Debug, Clone, Serialize)]
+pub struct HidInterfaceInfo {
+    pub interface_number: i32,
+    pub usage_page: u16,
+    pub usage: u16,
+}
+
+/// Lists all USB HID interfaces exposed for `pid`.
+fn list_hid_interfaces(pid: u16) -> Vec<HidInterfaceInfo> {
+    let mut interfaces: Vec<HidInterfaceInfo> = hidapi::HidApi::new()
         .map(|api| {
-            api.device_list().any(|info| {
-                info.vendor_id() == Device::RAZER_VID
-                    && info.product_id() == pid
-                    && info.usage_page() == 0x0059
-            })
+            api.device_list()
+                .filter(|info| info.vendor_id() == Device::RAZER_VID && info.product_id() == pid)
+                .map(|info| HidInterfaceInfo {
+                    interface_number: info.interface_number(),
+                    usage_page: info.usage_page(),
+                    usage: info.usage(),
+                })
+                .collect()
         })
-        .unwrap_or(false)
+        .unwrap_or_default();
+    interfaces.sort_by_key(|i| (i.interface_number, i.usage_page, i.usage));
+    interfaces
+}
+
+/// Checks whether a HID LampArray interface (Usage Page 0x0059) exists for this PID.
+fn has_hid_lamparray(interfaces: &[HidInterfaceInfo]) -> bool {
+    interfaces.iter().any(|info| info.usage_page == 0x0059)
+}
+
+/// Extracts the 9-character base SKU prefix (`RZ09-XXXX`) when a longer SKU with
+/// region/color suffix (e.g. `RZ09-05306`) is reported by BIOS/DMI.
+fn suggested_model_prefix(model: &str) -> &str {
+    if model.starts_with("RZ09-") && model.len() > 9 && model.is_char_boundary(9) {
+        &model[..9]
+    } else {
+        model
+    }
 }
 
 /// Result of probing a single capability on a Razer laptop.
@@ -74,6 +102,8 @@ pub struct ProbeReport {
     pub fan_rpm_range: (u16, u16),
     pub fan_rpm_range_probed: bool,
     pub power_source: Option<String>,
+    pub device_mode: Option<String>,
+    pub hid_interfaces: Vec<HidInterfaceInfo>,
     pub features: Vec<&'static str>,
     pub probes: Vec<FeatureProbe>,
     pub already_supported: bool,
@@ -89,8 +119,8 @@ impl ProbeReport {
             }
         }
         format!(
-            "Descriptor {{\n    model_number_prefix: \"{}\",\n    name: \"{}\",\n    pid: 0x{:04x},\n    features: &[\n{}    ],\n    fan_rpm_range: ({}, {}),\n    perf_modes: &[PerfMode::Silent, PerfMode::Balanced, PerfMode::Custom],\n    exit_perf_mode_ac: PerfMode::Balanced,\n    exit_perf_mode_battery: PerfMode::Balanced,\n}},",
-            self.model,
+            "Descriptor {{\n    model_number_prefix: \"{}\",\n    name: \"{}\",\n    pid: 0x{:04x},\n    features: &[\n{}    ],\n    fan_rpm_range: ({}, {}),\n    // Verify supported modes on your model (2025+ Blades also support Performance, BatterySaver, BatteryBalanced)\n    perf_modes: &[PerfMode::Silent, PerfMode::Balanced, PerfMode::Custom],\n    exit_perf_mode_ac: PerfMode::Balanced,\n    exit_perf_mode_battery: PerfMode::Balanced,\n}},",
+            suggested_model_prefix(&self.model),
             self.device_name.replace('"', "\\\""),
             self.pid,
             features_lines,
@@ -128,6 +158,15 @@ pub fn probe_device() -> Result<ProbeReport> {
                 let power_source = command::get_power_source(&device)
                     .ok()
                     .map(|p| p.to_string());
+
+                let device_mode = command::get_lights_always_on(&device)
+                    .ok()
+                    .map(|m| match m {
+                        crate::types::LightsAlwaysOn::Disable => "Normal (0x00)".to_string(),
+                        crate::types::LightsAlwaysOn::Enable => "Driver/Synapse (0x03)".to_string(),
+                    });
+
+                let hid_interfaces = list_hid_interfaces(*pid);
 
                 let mut probes = Vec::new();
                 let mut features = Vec::new();
@@ -173,10 +212,13 @@ pub fn probe_device() -> Result<ProbeReport> {
                     } else {
                         String::new()
                     };
+                    let max_fan_note = command::get_max_fan_speed_mode(&device)
+                        .map(|m| format!(", max-fan: {:?}", m))
+                        .unwrap_or_default();
                     probes.push(FeatureProbe {
                         feature: feature::FAN,
                         supported: true,
-                        detail: format!("{}{}", rpm_info, range_note),
+                        detail: format!("{}{}{}", rpm_info, range_note, max_fan_note),
                     });
                 } else {
                     probes.push(FeatureProbe {
@@ -221,7 +263,7 @@ pub fn probe_device() -> Result<ProbeReport> {
                 }
 
                 // kbd-rgb (via native HID LampArray UP:0059 presence)
-                if has_hid_lamparray(*pid) {
+                if has_hid_lamparray(&hid_interfaces) {
                     features.push(feature::KBDRGB);
                     probes.push(FeatureProbe {
                         feature: feature::KBDRGB,
@@ -254,14 +296,20 @@ pub fn probe_device() -> Result<ProbeReport> {
                     }),
                 }
 
-                // perf
+                // perf (+ cpu/gpu boost readback)
                 match command::get_perf_mode(&device) {
                     Ok((perf, fan)) => {
                         features.push(feature::PERF);
+                        let cpu_note = command::get_cpu_boost(&device)
+                            .map(|b| format!(", CPU: {:?}", b))
+                            .unwrap_or_default();
+                        let gpu_note = command::get_gpu_boost(&device)
+                            .map(|b| format!(", GPU: {:?}", b))
+                            .unwrap_or_default();
                         probes.push(FeatureProbe {
                             feature: feature::PERF,
                             supported: true,
-                            detail: format!("{:?} (Fan: {:?})", perf, fan),
+                            detail: format!("{:?} (Fan: {:?}{}{})", perf, fan, cpu_note, gpu_note),
                         });
                     }
                     Err(e) => probes.push(FeatureProbe {
@@ -270,6 +318,15 @@ pub fn probe_device() -> Result<ProbeReport> {
                         detail: e.to_string(),
                     }),
                 }
+
+                // device-mode (0x0084 / lights-always-on)
+                probes.push(FeatureProbe {
+                    feature: "device-mode",
+                    supported: device_mode.is_some(),
+                    detail: device_mode
+                        .clone()
+                        .unwrap_or_else(|| "0x0084 unsupported".to_string()),
+                });
 
                 let already_supported = SUPPORTED
                     .iter()
@@ -285,6 +342,8 @@ pub fn probe_device() -> Result<ProbeReport> {
                     fan_rpm_range,
                     fan_rpm_range_probed,
                     power_source,
+                    device_mode,
+                    hid_interfaces,
                     features,
                     probes,
                     already_supported,
@@ -316,6 +375,12 @@ mod tests {
             fan_rpm_range: (2300, 5700),
             fan_rpm_range_probed: true,
             power_source: Some("USB-C".to_string()),
+            device_mode: Some("Normal (0x00)".to_string()),
+            hid_interfaces: vec![HidInterfaceInfo {
+                interface_number: 2,
+                usage_page: 0xff00,
+                usage: 0x0001,
+            }],
             features: vec![feature::BATTERYCARE, feature::FAN, feature::PERF],
             probes: vec![],
             already_supported: false,
@@ -328,5 +393,8 @@ mod tests {
         assert!(snippet.contains("feature::FAN,"));
         assert!(snippet.contains("feature::PERF,"));
         assert!(snippet.contains("fan_rpm_range: (2300, 5700)"));
+
+        assert_eq!(suggested_model_prefix("RZ09-05306"), "RZ09-0530");
+        assert_eq!(suggested_model_prefix("RZ09-0482"), "RZ09-0482");
     }
 }

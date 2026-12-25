@@ -129,6 +129,17 @@ pub fn print_probe_report(report: &ProbeReport) {
         println!("  {} {:<16} {}", icon, probe.feature, probe.detail.dimmed());
     }
 
+    if !report.hid_interfaces.is_empty() {
+        println!();
+        println!("{}", "HID Interfaces:".bold().cyan());
+        for iface in &report.hid_interfaces {
+            println!(
+                "  • MI_{:02}  usage_page=0x{:04x}  usage=0x{:04x}",
+                iface.interface_number, iface.usage_page, iface.usage
+            );
+        }
+    }
+
     println!();
     println!(
         "{}",
