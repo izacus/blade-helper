@@ -512,7 +512,12 @@ mod app {
             .as_deref()
             .map(|f| format!(" • FW {}", f))
             .unwrap_or_default();
-        ui.set_device_subtitle(SharedString::from(format!("{}{}", snap.model, fw)));
+        ui.set_device_subtitle(SharedString::from(format!(
+            "{}{} • v{}",
+            snap.model,
+            fw,
+            env!("CARGO_PKG_VERSION")
+        )));
         ui.set_power_source(SharedString::from(
             snap.power_source
                 .map(|p| p.to_string())
@@ -691,7 +696,10 @@ mod app {
                                         w.set_device_name(SharedString::from(
                                             "BladeHelper — Service Offline",
                                         ));
-                                        w.set_device_subtitle(SharedString::from(""));
+                                        w.set_device_subtitle(SharedString::from(format!(
+                                            "v{}",
+                                            env!("CARGO_PKG_VERSION")
+                                        )));
                                         w.set_status_message(SharedString::from(format!(
                                             "Cannot reach bladehelper-daemon ({}). Start the BladeHelperDaemon service and click Retry.",
                                             e

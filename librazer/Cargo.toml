@@ -1,6 +1,6 @@
 [package]
 name = "librazer"
-version.workspace = true
+version = "0.9.1"
 edition = "2021"
 description = "Library for controlling Razer laptop BIOS settings via USB HID"
 license = "MIT"
