@@ -1,0 +1,94 @@
+name: release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build-linux:
+    name: build (linux-x86_64)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Install Linux dependencies
+        run: sudo apt-get update && sudo apt-get install -y libudev-dev pkg-config
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Build release binaries
+        run: cargo build --release --package bhelper --package rhelper-daemon
+      - name: Stage Linux artifacts
+        run: |
+          mkdir -p dist
+          cp target/release/bhelper dist/bhelper-linux-amd64
+          cp target/release/rhelper-daemon dist/rhelper-daemon-linux-amd64
+      - name: Upload Linux release artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-linux-amd64
+          path: dist/*
+          if-no-files-found: error
+
+  build-windows:
+    name: build (windows-x64)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Install WiX Toolset v4
+        run: dotnet tool install --global wix
+      - name: Build release binaries
+        run: cargo build --release --package bhelper --package rhelper-daemon --package rhelper-win
+      - name: Build Windows MSI installer
+        shell: pwsh
+        run: .\rhelper\win\installer\package-msi.ps1 -SkipBuild
+      - name: Stage Windows artifacts
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          Copy-Item target\release\bhelper.exe dist\bhelper-windows-x64.exe
+          Copy-Item target\release\rhelper-daemon.exe dist\rhelper-daemon-windows-x64.exe
+          Copy-Item target\release\rhelper-win.exe dist\rhelper-win-windows-x64.exe
+          Copy-Item target\release\RHelper-*-x64.msi dist\
+      - name: Upload Windows release artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-windows-x64
+          path: dist/*
+          if-no-files-found: error
+
+  publish-release:
+    name: publish GitHub release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [build-linux, build-windows]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+      - name: Generate SHA256 checksums
+        working-directory: artifacts
+        run: sha256sum * > SHA256SUMS.txt
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "${GITHUB_REF_NAME}" artifacts/* \
+            --repo "${GITHUB_REPOSITORY}" \
+            --title "${GITHUB_REF_NAME}" \
+            --generate-notes
