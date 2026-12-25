@@ -258,19 +258,33 @@ export component BatteryLimitSlider inherits Rectangle {
     in property <bool> enabled: true;
     callback committed(bool, int);
 
-    property <int> thumb-pct: root.care-enabled ? root.charge-limit : 100;
+    property <bool> dragging: false;
+    property <int> drag-pct: 80;
+    property <int> snapped-pct: root.care-enabled ? root.charge-limit : 100;
+    property <int> display-pct: root.dragging ? root.drag-pct : root.snapped-pct;
+    // Rounded preview for live header display while dragging (immune to background polls)
+    out property <bool> preview-care-enabled: root.dragging ? (root.drag-pct < 90) : root.care-enabled;
+    out property <int> preview-charge-limit: root.dragging
+        ? Math.max(50, Math.min(80, Math.round(root.drag-pct / 5.0) * 5))
+        : root.charge-limit;
     property <length> track-x: 9px;
     property <length> track-w: Math.max(1px, root.width - 18px);
 
-    function apply-x(mx: length) {
+    function pct-from-x(mx: length) -> int {
         let ratio = Math.max(0.0, Math.min(1.0, (mx - root.track-x) / root.track-w));
-        let raw = ratio * 100.0;
-        if (raw >= 90.0) {
+        return Math.max(50, Math.min(100, Math.round(ratio * 100.0)));
+    }
+
+    function commit-drag() {
+        let pct = root.drag-pct;
+        root.dragging = false;
+        if (pct >= 90) {
             root.care-enabled = false;
         } else {
             root.care-enabled = true;
-            root.charge-limit = Math.max(50, Math.min(80, Math.round(raw / 5.0) * 5));
+            root.charge-limit = Math.max(50, Math.min(80, Math.round(pct / 5.0) * 5));
         }
+        root.committed(root.care-enabled, root.charge-limit);
     }
 
     forward-focus: fs;
@@ -328,9 +342,9 @@ export component BatteryLimitSlider inherits Rectangle {
         animate width { duration: 180ms; easing: ease-out; }
     }
 
-    // Circular Fluent drag thumb positioned at the selected charge limit (50-80% or 100%)
+    // Circular Fluent drag thumb: tracks smoothly per 1% while dragging, snaps to 5%/100% on release
     Rectangle {
-        x: root.track-x + root.track-w * (root.thumb-pct / 100.0) - 9px;
+        x: root.track-x + root.track-w * (root.display-pct / 100.0) - 9px;
         y: (parent.height - 18px) / 2;
         width: 18px;
         height: 18px;
@@ -401,16 +415,21 @@ export component BatteryLimitSlider inherits Rectangle {
             if (ev.button == PointerEventButton.left) {
                 if (ev.kind == PointerEventKind.down) {
                     fs.focus();
-                    root.apply-x(self.mouse-x);
+                    root.drag-pct = root.pct-from-x(self.mouse-x);
+                    root.dragging = true;
                 } else if (ev.kind == PointerEventKind.up) {
-                    root.apply-x(self.mouse-x);
-                    root.committed(root.care-enabled, root.charge-limit);
+                    if (root.dragging) {
+                        root.drag-pct = root.pct-from-x(self.mouse-x);
+                        root.commit-drag();
+                    }
+                } else if (ev.kind == PointerEventKind.cancel) {
+                    root.dragging = false;
                 }
             }
         }
         moved => {
-            if (self.pressed) {
-                root.apply-x(self.mouse-x);
+            if (root.dragging) {
+                root.drag-pct = root.pct-from-x(self.mouse-x);
             }
         }
     }
