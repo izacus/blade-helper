@@ -1,10 +1,11 @@
 use bladehelper_core::DaemonConfig;
 use bladehelper_daemon::controller::{
-    effective_lid_logo_mode, lid_logo_action_for_resume, lid_logo_action_for_transition,
-    needs_normal_device_mode_reset, should_defer_lid_logo_change, target_mode_for_resume,
-    target_mode_for_transition, DeviceController,
+    effective_lid_logo_mode, keyboard_action_for_resume, keyboard_action_for_transition,
+    lid_logo_action_for_resume, lid_logo_action_for_transition, needs_normal_device_mode_reset,
+    should_defer_lid_logo_change, target_mode_for_resume, target_mode_for_transition,
+    DeviceController, KeyboardLightingAction,
 };
-use librazer::types::{LightsAlwaysOn, LogoMode, PerfMode, PowerSource};
+use librazer::types::{LightsAlwaysOn, LogoMode, PerfMode, PowerSource, Rgb};
 
 #[test]
 fn test_target_mode_for_transition() {
@@ -15,6 +16,7 @@ fn test_target_mode_for_transition() {
         poll_interval_ms: 2000,
         disable_lid_logo_on_battery: false,
         saved_lid_logo_mode: None,
+        ..DaemonConfig::default()
     };
 
     // Initial detection on battery -> BatterySaver
@@ -254,4 +256,76 @@ fn test_controller_pause_and_resume_lifecycle() {
     assert!(ctrl.resume_from_paused());
     assert!(!ctrl.is_paused());
     assert!(!ctrl.resume_from_paused());
+}
+
+#[test]
+fn test_keyboard_lighting_action_noop_when_unset() {
+    let cfg = DaemonConfig::default();
+    assert_eq!(
+        keyboard_action_for_transition(None, PowerSource::UsbC, &cfg),
+        None
+    );
+    assert_eq!(
+        keyboard_action_for_transition(Some(PowerSource::UsbC), PowerSource::Battery, &cfg),
+        None
+    );
+    assert_eq!(keyboard_action_for_resume(PowerSource::Battery, &cfg), None);
+}
+
+#[test]
+fn test_keyboard_lighting_action_for_ac_and_battery_transitions() {
+    let cfg = DaemonConfig {
+        ac_keyboard_color: Some("#44d62c".to_string()),
+        battery_keyboard_color: Some("ff8800".to_string()),
+        ac_keyboard_brightness: Some(220),
+        battery_keyboard_brightness: Some(50),
+        ..DaemonConfig::default()
+    };
+
+    // Initial detection / AC transition applies AC color & brightness
+    assert_eq!(
+        keyboard_action_for_transition(None, PowerSource::UsbC, &cfg),
+        Some(KeyboardLightingAction {
+            set_color: Some(Rgb::new(0x44, 0xd6, 0x2c)),
+            set_brightness: Some(220),
+        })
+    );
+
+    // Same power state (AC -> AC) is a no-op
+    assert_eq!(
+        keyboard_action_for_transition(Some(PowerSource::UsbC), PowerSource::Other(0x01), &cfg),
+        None
+    );
+
+    // AC -> Battery applies battery color & brightness
+    assert_eq!(
+        keyboard_action_for_transition(Some(PowerSource::UsbC), PowerSource::Battery, &cfg),
+        Some(KeyboardLightingAction {
+            set_color: Some(Rgb::new(0xff, 0x88, 0x00)),
+            set_brightness: Some(50),
+        })
+    );
+
+    // Resume on battery reconciles battery color & brightness
+    assert_eq!(
+        keyboard_action_for_resume(PowerSource::Battery, &cfg),
+        Some(KeyboardLightingAction {
+            set_color: Some(Rgb::new(0xff, 0x88, 0x00)),
+            set_brightness: Some(50),
+        })
+    );
+
+    // Invalid hex color is ignored without blocking brightness
+    let bad_hex_cfg = DaemonConfig {
+        ac_keyboard_color: Some("not-a-hex".to_string()),
+        ac_keyboard_brightness: Some(128),
+        ..DaemonConfig::default()
+    };
+    assert_eq!(
+        keyboard_action_for_resume(PowerSource::UsbC, &bad_hex_cfg),
+        Some(KeyboardLightingAction {
+            set_color: None,
+            set_brightness: Some(128),
+        })
+    );
 }

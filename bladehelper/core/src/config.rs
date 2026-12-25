@@ -26,6 +26,22 @@ pub struct DaemonConfig {
     /// Saved lid logo mode to restore when returning to AC power.
     #[serde(default)]
     pub saved_lid_logo_mode: Option<LogoMode>,
+    /// Optional hex RGB color for keyboard backlight when plugged in (e.g. `"#44d62c"`).
+    /// When omitted (`None`), keyboard color is left untouched on AC power.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ac_keyboard_color: Option<String>,
+    /// Optional hex RGB color for keyboard backlight when on battery (e.g. `"#ff8800"`).
+    /// When omitted (`None`), keyboard color is left untouched on battery.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub battery_keyboard_color: Option<String>,
+    /// Optional keyboard backlight brightness (`0..=255`) when plugged in.
+    /// When omitted (`None`), keyboard brightness is left untouched on AC power.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ac_keyboard_brightness: Option<u8>,
+    /// Optional keyboard backlight brightness (`0..=255`) when on battery.
+    /// When omitted (`None`), keyboard brightness is left untouched on battery.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub battery_keyboard_brightness: Option<u8>,
 }
 
 fn default_true() -> bool {
@@ -53,6 +69,10 @@ impl Default for DaemonConfig {
             poll_interval_ms: 2000,
             disable_lid_logo_on_battery: false,
             saved_lid_logo_mode: None,
+            ac_keyboard_color: None,
+            battery_keyboard_color: None,
+            ac_keyboard_brightness: None,
+            battery_keyboard_brightness: None,
         }
     }
 }

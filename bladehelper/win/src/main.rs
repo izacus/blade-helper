@@ -1066,7 +1066,7 @@ mod app {
                         battery_perf_mode: battery_index_to_perf_mode(bat_idx),
                         poll_interval_ms: 2000,
                         disable_lid_logo_on_battery: w.get_disable_lid_logo_on_battery(),
-                        saved_lid_logo_mode: None,
+                        ..DaemonConfig::default()
                     };
                     send_and_update(&w, Request::UpdateConfig { config });
                 }
@@ -1159,7 +1159,7 @@ mod app {
                         ),
                         poll_interval_ms: 2000,
                         disable_lid_logo_on_battery: disable,
-                        saved_lid_logo_mode: None,
+                        ..DaemonConfig::default()
                     };
                     send_and_update(&w, Request::UpdateConfig { config });
                 }

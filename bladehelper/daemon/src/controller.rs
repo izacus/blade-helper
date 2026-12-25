@@ -1,7 +1,7 @@
 use bladehelper_core::{DaemonConfig, DeviceSnapshot, Request, Response};
 use librazer::command;
 use librazer::device::Device;
-use librazer::types::{FanMode, FanZone, LightsAlwaysOn, LogoMode, PerfMode, PowerSource};
+use librazer::types::{FanMode, FanZone, LightsAlwaysOn, LogoMode, PerfMode, PowerSource, Rgb};
 use log::{debug, info, warn};
 
 /// Returns the lid logo mode to report to the UI: when suppressed on battery
@@ -142,6 +142,67 @@ pub fn lid_logo_action_for_resume(
         config.saved_lid_logo_mode.map(|prev| LidLogoAction {
             set_mode: Some(prev),
             next_saved_mode: None,
+        })
+    }
+}
+
+/// Action to take for keyboard RGB color and/or backlight brightness on a power-source
+/// transition or resume. Only populated when configured in `daemon.toml`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct KeyboardLightingAction {
+    pub set_color: Option<Rgb>,
+    pub set_brightness: Option<u8>,
+}
+
+/// Computes the keyboard RGB color & brightness to apply on an AC ↔ Battery transition.
+/// Returns `None` if no transition occurred or if neither color nor brightness is configured
+/// for the target power state (e.g. default Windows setups where these fields are unset).
+pub fn keyboard_action_for_transition(
+    previous: Option<PowerSource>,
+    current: PowerSource,
+    config: &DaemonConfig,
+) -> Option<KeyboardLightingAction> {
+    let was_battery = previous.map(|p| p == PowerSource::Battery);
+    let is_battery = current == PowerSource::Battery;
+    if was_battery == Some(is_battery) {
+        return None;
+    }
+    keyboard_action_for_resume(current, config)
+}
+
+/// Computes the keyboard RGB color & brightness to reconcile for the given power source.
+/// Invalid hex color strings are logged and ignored without blocking brightness updates.
+pub fn keyboard_action_for_resume(
+    current: PowerSource,
+    config: &DaemonConfig,
+) -> Option<KeyboardLightingAction> {
+    let is_battery = current == PowerSource::Battery;
+    let color_str = if is_battery {
+        config.battery_keyboard_color.as_deref()
+    } else {
+        config.ac_keyboard_color.as_deref()
+    };
+    let set_color = color_str.and_then(|s| match s.parse::<Rgb>() {
+        Ok(rgb) => Some(rgb),
+        Err(e) => {
+            warn!(
+                "Ignoring invalid keyboard color '{}' in daemon.toml: {}",
+                s, e
+            );
+            None
+        }
+    });
+    let set_brightness = if is_battery {
+        config.battery_keyboard_brightness
+    } else {
+        config.ac_keyboard_brightness
+    };
+    if set_color.is_none() && set_brightness.is_none() {
+        None
+    } else {
+        Some(KeyboardLightingAction {
+            set_color,
+            set_brightness,
         })
     }
 }
@@ -354,7 +415,51 @@ impl DeviceController {
                 }
             }
         }
+
+        if let Some(action) =
+            keyboard_action_for_transition(self.last_power_source, current, &self.config)
+        {
+            self.apply_keyboard_action(dev, action, "power transition");
+        }
         self.last_power_source = Some(current);
+    }
+
+    fn apply_keyboard_action(&self, dev: &Device, action: KeyboardLightingAction, context: &str) {
+        if let Some(color) = action.set_color {
+            if self.supports(dev, "kbd-rgb") {
+                info!("Setting keyboard color to {} on {}", color, context);
+                if let Err(e) = command::set_keyboard_color(dev, color) {
+                    warn!(
+                        "Failed to set keyboard color {} on {}: {}",
+                        color, context, e
+                    );
+                }
+            } else {
+                debug!(
+                    "Skipping configured keyboard color {} on {}: device does not support kbd-rgb",
+                    color, context
+                );
+            }
+        }
+        if let Some(brightness) = action.set_brightness {
+            if self.supports(dev, "kbd-backlight") {
+                info!(
+                    "Setting keyboard brightness to {} on {}",
+                    brightness, context
+                );
+                if let Err(e) = command::set_keyboard_brightness(dev, brightness) {
+                    warn!(
+                        "Failed to set keyboard brightness {} on {}: {}",
+                        brightness, context, e
+                    );
+                }
+            } else {
+                debug!(
+                    "Skipping configured keyboard brightness {} on {}: device does not support kbd-backlight",
+                    brightness, context
+                );
+            }
+        }
     }
 
     fn ensure_normal_mode(dev: &Device, reason: &str) {
@@ -452,6 +557,10 @@ impl DeviceController {
                     }
                 }
             }
+        }
+
+        if let Some(action) = keyboard_action_for_resume(current, &self.config) {
+            self.apply_keyboard_action(dev, action, reason);
         }
         self.last_power_source = Some(current);
     }
@@ -626,9 +735,21 @@ impl DeviceController {
 
         if let Request::UpdateConfig { mut config } = request {
             let was_disable_lid = self.config.disable_lid_logo_on_battery;
-            // Preserve daemon-managed saved_lid_logo_mode unless explicitly cleared below
+            // Preserve daemon-managed / optional TOML-only fields unless explicitly provided
             if config.saved_lid_logo_mode.is_none() {
                 config.saved_lid_logo_mode = self.config.saved_lid_logo_mode;
+            }
+            if config.ac_keyboard_color.is_none() {
+                config.ac_keyboard_color = self.config.ac_keyboard_color.clone();
+            }
+            if config.battery_keyboard_color.is_none() {
+                config.battery_keyboard_color = self.config.battery_keyboard_color.clone();
+            }
+            if config.ac_keyboard_brightness.is_none() {
+                config.ac_keyboard_brightness = self.config.ac_keyboard_brightness;
+            }
+            if config.battery_keyboard_brightness.is_none() {
+                config.battery_keyboard_brightness = self.config.battery_keyboard_brightness;
             }
             self.config = config;
 

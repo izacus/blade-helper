@@ -66,6 +66,36 @@ fn compat_v1_0_0_full_config_loads_exact_values() {
     assert_eq!(cfg.poll_interval_ms, 2000);
     assert!(cfg.disable_lid_logo_on_battery);
     assert_eq!(cfg.saved_lid_logo_mode, Some(LogoMode::Static));
+    assert_eq!(cfg.ac_keyboard_color, None);
+    assert_eq!(cfg.battery_keyboard_color, None);
+    assert_eq!(cfg.ac_keyboard_brightness, None);
+    assert_eq!(cfg.battery_keyboard_brightness, None);
+}
+
+#[test]
+fn compat_keyboard_color_and_brightness_fields_optional_and_parseable() {
+    let linux_toml = r##"
+auto_switch_power_profile = true
+ac_perf_mode = "Performance"
+battery_perf_mode = "BatterySaver"
+ac_keyboard_color = "#44d62c"
+battery_keyboard_color = "ff8800"
+ac_keyboard_brightness = 255
+battery_keyboard_brightness = 40
+"##;
+    let cfg: DaemonConfig =
+        toml::from_str(linux_toml).expect("keyboard color/brightness TOML must parse");
+    assert_eq!(cfg.ac_keyboard_color.as_deref(), Some("#44d62c"));
+    assert_eq!(cfg.battery_keyboard_color.as_deref(), Some("ff8800"));
+    assert_eq!(cfg.ac_keyboard_brightness, Some(255));
+    assert_eq!(cfg.battery_keyboard_brightness, Some(40));
+
+    // Default Windows config must omit unset optional keyboard keys when serialized
+    let default_toml = toml::to_string_pretty(&DaemonConfig::default()).unwrap();
+    assert!(!default_toml.contains("ac_keyboard_color"));
+    assert!(!default_toml.contains("battery_keyboard_color"));
+    assert!(!default_toml.contains("ac_keyboard_brightness"));
+    assert!(!default_toml.contains("battery_keyboard_brightness"));
 }
 
 #[test]

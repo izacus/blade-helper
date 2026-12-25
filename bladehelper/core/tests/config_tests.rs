@@ -10,6 +10,10 @@ fn test_daemon_config_toml_roundtrip() {
         poll_interval_ms: 1500,
         disable_lid_logo_on_battery: true,
         saved_lid_logo_mode: Some(LogoMode::Breathing),
+        ac_keyboard_color: Some("#44d62c".to_string()),
+        battery_keyboard_color: Some("#ff8800".to_string()),
+        ac_keyboard_brightness: Some(200),
+        battery_keyboard_brightness: Some(64),
     };
     let toml_str = toml::to_string_pretty(&cfg).unwrap();
     let parsed: DaemonConfig = toml::from_str(&toml_str).unwrap();
