@@ -1,7 +1,5 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-#[cfg_attr(not(windows), allow(dead_code))]
-mod capabilities;
 mod tray;
 
 #[cfg(not(windows))]
@@ -11,7 +9,6 @@ fn main() {
 
 #[cfg(windows)]
 mod app {
-    use crate::capabilities::UiCapabilities;
     use crate::tray::create_tray;
     use librazer::types::{
         BatteryChargeLimit, FanMode, FnKeyMode, LogoMode, MaxFanSpeedMode, OneTimeCharge, PerfMode,
@@ -19,6 +16,7 @@ mod app {
     };
     use log::{debug, error, warn};
     use rhelper_core::{ipc, DaemonConfig, DeviceSnapshot, Request, Response};
+    use rhelper_win::capabilities::UiCapabilities;
     use slint::{CloseRequestResponse, ComponentHandle, SharedString, Timer, TimerMode};
     use std::cell::Cell;
     use std::rc::Rc;

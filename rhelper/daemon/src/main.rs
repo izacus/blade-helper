@@ -1,10 +1,9 @@
-mod controller;
 mod service;
 
 use clap::{Parser, Subcommand};
-use controller::DeviceController;
 use log::{error, info, warn};
 use rhelper_core::{ipc, DaemonConfig};
+use rhelper_daemon::controller::DeviceController;
 use std::sync::{
     atomic::{AtomicBool, Ordering},
     Arc, Mutex,
