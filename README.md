@@ -7,8 +7,37 @@ The plan here is to use the solid foundation of tdakhran to build something that
 * cross platform (linux / windows)
   
 ## What's in this fork?
-* librazer published to crates.io for a generic interface other tools can also use
-* bhelper (blade helper cli) cross platform tool for managing razer bios and devices
+* `librazer` — cross-platform Rust library for Razer laptop USB HID EC control
+* `bhelper` (`blade-helper`) — cross-platform CLI for managing Razer BIOS/EC settings and probing new devices (`probe-device`)
+* `rhelper-daemon` — power-efficient background service (event-driven Windows power & sleep/hibernate notifications, zero idle USB polling) for automatic AC ↔ Battery profile and lid-logo management
+* `rhelper-win` — lightweight G-Helper-inspired Windows system-tray UI (Slint Fluent Light/Dark mode) with a per-machine Windows MSI installer
+
+## RHelper (Windows Tray UI & Background Service)
+
+`rhelper-win` + `rhelper-daemon` provide a lightweight, Synapse-free replacement for managing Razer Blade laptops on Windows:
+
+<p align="center">
+  <img src="rhelper/win/assets/screenshot.png" alt="RHelper Windows UI" width="380" />
+</p>
+
+### Highlights
+- **Power-Efficient Event-Driven Daemon**: uses Windows `GUID_ACDC_POWER_SOURCE` and suspend/resume notifications (zero idle USB HID polling) and reconciles EC state on startup and after sleep/Modern Standby/hibernate
+- **Decoupled Plugged-In & On-Battery Profiles**: configure AC and Battery performance modes independently without forcing invalid EC states
+- **Capability-Gated UI**: sections and mode tiles adapt automatically to each laptop's `Descriptor` / probed features (no empty or unsupported sections)
+- **Native Windows Fluent Light/Dark Mode**: follows Windows system theme automatically, frameless multi-monitor tray popup, full keyboard navigation, single-instance guard
+- **Battery Charge Limit & Lid Lighting**: native 50–80% / Off (100%) slider with one-time 100% charge button, plus *"Disable lid light on battery"* with automatic restore on AC
+- **Secured Windows Service & MSI Installer**: runs as `LocalSystem` with machine-wide config in `%ProgramData%\rhelper\daemon.toml` (protected `SYSTEM` + `Administrators` ACL) and a Medium-IL named pipe verifying `rhelper-win.exe` peer processes
+
+See [rhelper/win/REQUIREMENTS.md](rhelper/win/REQUIREMENTS.md) for the full specification.
+
+### Installing RHelper on Windows
+Download `RHelper-<version>-x64.msi` from [GitHub Releases](../../releases), or build locally with WiX Toolset v4+:
+
+```powershell
+.\rhelper\win\installer\package-msi.ps1
+```
+
+The MSI installs `rhelper-daemon.exe` and `rhelper-win.exe` to `C:\Program Files\RHelper\`, registers and starts `RHelperDaemon` as an automatic Windows Service, and adds a login autostart entry (`--minimized`) plus Start Menu shortcut.
 
 ## Future Features 
 * TDP controls + bios controls
@@ -125,10 +154,9 @@ blade-helper --json status
 
 ## Adding Device Support
 
-1. Find your device's PID using USB tools (e.g., `lsusb` on Linux)
-2. Find model number prefix from [Razer support site](https://mysupport.razer.com/app/answers/detail/a_id/5481) (format: RZ09-XXXXX)
-3. Add a `Descriptor` entry in `librazer/src/descriptor.rs` with supported features
-4. Test with `blade-helper info` and `blade-helper status`
+1. Run `blade-helper probe-device` on your Razer laptop — it auto-detects the USB PID, BIOS/DMI model prefix, EC firmware version, fan RPM limits, and supported features, and prints a ready-to-paste `Descriptor` snippet
+2. Add the generated `Descriptor` entry (with supported `perf_modes` and `exit_perf_mode_ac` / `exit_perf_mode_battery`) to `librazer/src/descriptor.rs`
+3. Test with `blade-helper info` and `blade-helper status`
 
 ## Reverse Engineering
 
