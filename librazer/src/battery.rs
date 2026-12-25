@@ -159,14 +159,14 @@ pub(crate) fn read_sysfs_power_supply(base: &Path) -> Option<BatteryHealth> {
         ) {
             if full_uah > 0 && design_uah > 0 {
                 // Convert µAh to mWh if design voltage (µV) is present
-                if let Some(voltage_uv) = read_u64(&dir.join("voltage_min_design")).filter(|&v| v > 0)
+                if let Some(voltage_uv) =
+                    read_u64(&dir.join("voltage_min_design")).filter(|&v| v > 0)
                 {
-                    let full_mwh =
-                        ((u128::from(full_uah) * u128::from(voltage_uv) + 500_000_000)
-                            / 1_000_000_000) as u64;
-                    let design_mwh =
-                        ((u128::from(design_uah) * u128::from(voltage_uv) + 500_000_000)
-                            / 1_000_000_000) as u64;
+                    let full_mwh = ((u128::from(full_uah) * u128::from(voltage_uv) + 500_000_000)
+                        / 1_000_000_000) as u64;
+                    let design_mwh = ((u128::from(design_uah) * u128::from(voltage_uv)
+                        + 500_000_000)
+                        / 1_000_000_000) as u64;
                     if full_mwh > 0 && design_mwh > 0 {
                         mwh_full = mwh_full.saturating_add(full_mwh);
                         mwh_designed = mwh_designed.saturating_add(design_mwh);
@@ -191,7 +191,12 @@ pub(crate) fn read_sysfs_power_supply(base: &Path) -> Option<BatteryHealth> {
     }
 
     if mwh_designed > 0 && mwh_full > 0 {
-        BatteryHealth::from_capacities(mwh_full, mwh_designed, CapacityUnit::MilliwattHours, max_cycles)
+        BatteryHealth::from_capacities(
+            mwh_full,
+            mwh_designed,
+            CapacityUnit::MilliwattHours,
+            max_cycles,
+        )
     } else if rel_designed > 0 && rel_full > 0 {
         BatteryHealth::from_capacities(rel_full, rel_designed, CapacityUnit::Relative, max_cycles)
     } else {
@@ -214,12 +219,12 @@ mod platform {
         CreateFileW, FILE_ATTRIBUTE_NORMAL, FILE_GENERIC_READ, FILE_SHARE_READ, FILE_SHARE_WRITE,
         OPEN_EXISTING,
     };
-    use windows_sys::Win32::System::IO::DeviceIoControl;
     use windows_sys::Win32::System::Power::{
         BatteryInformation, BATTERY_CAPACITY_RELATIVE, BATTERY_INFORMATION,
         BATTERY_QUERY_INFORMATION, BATTERY_SYSTEM_BATTERY, GUID_DEVICE_BATTERY,
         IOCTL_BATTERY_QUERY_INFORMATION, IOCTL_BATTERY_QUERY_TAG,
     };
+    use windows_sys::Win32::System::IO::DeviceIoControl;
 
     pub fn read_battery_health() -> Option<BatteryHealth> {
         unsafe {
@@ -345,7 +350,8 @@ mod platform {
                         }
                         if info.CycleCount > 0 {
                             max_cycles = Some(
-                                max_cycles.map_or(info.CycleCount, |prev| prev.max(info.CycleCount)),
+                                max_cycles
+                                    .map_or(info.CycleCount, |prev| prev.max(info.CycleCount)),
                             );
                         }
                     }
