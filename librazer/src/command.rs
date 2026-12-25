@@ -470,7 +470,16 @@ pub fn get_fn_key_mode(device: &Device) -> Result<FnKeyMode> {
 }
 
 /// Sets the primary mode of the function/multimedia key row (`0x0206`).
+///
+/// Also ensures the EC is in Normal device mode (`0x0004` = `0x00`) rather than Synapse
+/// Driver mode (`0x03`) so the configured Fn/media key behavior takes effect immediately.
 pub fn set_fn_key_mode(device: &Device, mode: FnKeyMode) -> Result<()> {
+    if let Err(e) = ensure_normal_device_mode(device) {
+        debug!(
+            "Could not ensure Normal device mode before setting Fn key row (ignored): {}",
+            e
+        );
+    }
     debug!("Setting Fn key row mode to {:?}", mode);
     send_command(device, cmd::SET_FN_KEY_MODE, &[0x00, mode as u8]).map(|_| ())
 }
