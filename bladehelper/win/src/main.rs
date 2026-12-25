@@ -860,6 +860,14 @@ mod app {
                 at.stop();
 
                 let Some(w) = ui_weak.upgrade() else { return };
+                // Ensure no TouchArea/slider retains a stale mouse grab across hide/show
+                w.window()
+                    .dispatch_event(slint::platform::WindowEvent::PointerReleased {
+                        position: slint::LogicalPosition::new(-1.0, -1.0),
+                        button: slint::platform::PointerEventButton::Left,
+                    });
+                w.window()
+                    .dispatch_event(slint::platform::WindowEvent::PointerExited);
                 if !w.window().is_visible() {
                     return;
                 }
@@ -905,21 +913,43 @@ mod app {
         {
             let weak = ui.as_weak();
             ui.on_start_drag(move || {
-                let moved = begin_native_window_drag();
-                if moved {
-                    USER_DRAGGED.store(true, Ordering::Relaxed);
-                }
-                if let Some(w) = weak.upgrade() {
-                    // Release Slint's internal TouchArea pressed grabber (WM_LBUTTONUP was consumed by Windows)
+                // Defer the Win32 modal drag loop out of Slint's pointer-event callback.
+                // Running SendMessageW(WM_NCLBUTTONDOWN) synchronously inside TouchArea::pointer-event
+                // caused TouchArea to return GrabMouse AFTER the drag ended and WM_LBUTTONUP was
+                // already consumed by Windows, leaving the whole window stuck ignoring mouse input.
+                let weak_drag = weak.clone();
+                let _ = slint::invoke_from_event_loop(move || {
+                    let Some(w) = weak_drag.upgrade() else { return };
+                    // Release Slint's TouchArea grab before entering Windows' modal caption-drag loop
+                    w.window()
+                        .dispatch_event(slint::platform::WindowEvent::PointerReleased {
+                            position: slint::LogicalPosition::new(-1.0, -1.0),
+                            button: slint::platform::PointerEventButton::Left,
+                        });
                     w.window()
                         .dispatch_event(slint::platform::WindowEvent::PointerExited);
+
+                    let moved = begin_native_window_drag();
+                    if moved {
+                        USER_DRAGGED.store(true, Ordering::Relaxed);
+                    }
+
+                    // Ensure clean pointer state after the modal drag loop exits
+                    w.window()
+                        .dispatch_event(slint::platform::WindowEvent::PointerReleased {
+                            position: slint::LogicalPosition::new(-1.0, -1.0),
+                            button: slint::platform::PointerEventButton::Left,
+                        });
+                    w.window()
+                        .dispatch_event(slint::platform::WindowEvent::PointerExited);
+
                     if moved {
                         apply_monitor_bounds(&w, false);
                         Timer::single_shot(Duration::from_millis(20), || {
                             clamp_window_to_work_area();
                         });
                     }
-                }
+                });
             });
         }
 
