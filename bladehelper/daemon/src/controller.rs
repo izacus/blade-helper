@@ -1,6 +1,9 @@
-use bladehelper_core::{DaemonConfig, DeviceSnapshot, Request, Response};
+use bladehelper_core::{
+    CachedHardwareProfile, DaemonConfig, DeviceSnapshot, HardwareCache, Request, Response,
+};
 use librazer::command;
 use librazer::device::Device;
+use librazer::feature;
 use librazer::types::{FanMode, FanZone, LightsAlwaysOn, LogoMode, PerfMode, PowerSource, Rgb};
 use log::{debug, info, warn};
 
@@ -207,6 +210,70 @@ pub fn keyboard_action_for_resume(
     }
 }
 
+/// Resolves optional runtime-probed features (`fn-key-row`, `kbd-rgb`) by consulting:
+/// 1. The static `descriptor_features` (always authoritative — never probed if already listed),
+/// 2. The model-keyed [`HardwareCache`] (when `pid` and `firmware` match),
+/// 3. Live probe closures (only for capabilities still missing / `None`).
+///
+/// Returns `(merged_features, cache_updated)` where `cache_updated` is `true` if the cache
+/// was mutated and should be persisted to disk.
+pub fn resolve_cached_features<FFn, FRgb>(
+    model: &str,
+    pid: u16,
+    firmware: Option<&str>,
+    descriptor_features: &[&'static str],
+    cache: &mut HardwareCache,
+    probe_fn_key_row: FFn,
+    probe_kbd_rgb: FRgb,
+) -> (Vec<&'static str>, bool)
+where
+    FFn: FnOnce() -> bool,
+    FRgb: FnOnce() -> bool,
+{
+    let desc_has_fn = descriptor_features.contains(&feature::FNKEYROW);
+    let desc_has_rgb = descriptor_features.contains(&feature::KBDRGB);
+
+    let mut entry = cache
+        .get_valid(model, pid, firmware)
+        .cloned()
+        .unwrap_or_else(|| CachedHardwareProfile {
+            pid,
+            firmware: firmware.map(str::to_string),
+            fn_key_row: None,
+            kbd_rgb: None,
+        });
+    let mut cache_updated = false;
+
+    let add_fn = if desc_has_fn {
+        false
+    } else if let Some(cached) = entry.fn_key_row {
+        cached
+    } else {
+        let probed = probe_fn_key_row();
+        entry.fn_key_row = Some(probed);
+        cache_updated = true;
+        probed
+    };
+
+    let add_rgb = if desc_has_rgb {
+        false
+    } else if let Some(cached) = entry.kbd_rgb {
+        cached
+    } else {
+        let probed = probe_kbd_rgb();
+        entry.kbd_rgb = Some(probed);
+        cache_updated = true;
+        probed
+    };
+
+    if cache_updated {
+        cache.upsert(model.to_string(), entry);
+    }
+
+    let merged = librazer::probe::merge_extra_features(descriptor_features, add_fn, add_rgb);
+    (merged, cache_updated)
+}
+
 pub struct DeviceController {
     device: Option<Device>,
     model_override: Option<String>,
@@ -215,6 +282,7 @@ pub struct DeviceController {
     fan_rpm_range: (u16, u16),
     last_power_source: Option<PowerSource>,
     paused: bool,
+    hardware_cache: HardwareCache,
     pub config: DaemonConfig,
 }
 
@@ -228,6 +296,7 @@ impl DeviceController {
             fan_rpm_range: (2000, 5000),
             last_power_source: None,
             paused: false,
+            hardware_cache: HardwareCache::load(),
             config,
         };
         ctrl.try_connect();
@@ -245,6 +314,7 @@ impl DeviceController {
             fan_rpm_range: (2000, 5000),
             last_power_source: None,
             paused: false,
+            hardware_cache: HardwareCache::default(),
             config,
         }
     }
@@ -287,11 +357,25 @@ impl DeviceController {
                     .map(|l| (l.min_rpm, l.max_rpm))
                     .unwrap_or(dev.info.fan_rpm_range);
                 dev.info.fan_rpm_range = self.fan_rpm_range;
-                let augmented = librazer::probe::augment_descriptor_features(&dev);
+                let (augmented, cache_updated) = resolve_cached_features(
+                    dev.info.model_number_prefix,
+                    dev.info.pid,
+                    self.firmware.as_deref(),
+                    dev.info.features,
+                    &mut self.hardware_cache,
+                    || command::get_fn_key_mode(&dev).is_ok(),
+                    || librazer::probe::has_hid_lamparray_for_pid(dev.info.pid),
+                );
+                if cache_updated {
+                    if let Err(e) = self.hardware_cache.save() {
+                        warn!("Failed to save hardware capability cache: {}", e);
+                    }
+                }
                 self.probed_features = if augmented.len() > dev.info.features.len() {
                     info!(
-                        "Runtime-detected additional features for {}: {:?}",
+                        "Additional features for {} ({}): {:?}",
                         dev.info.name,
+                        if cache_updated { "probed" } else { "cached" },
                         &augmented[dev.info.features.len()..]
                     );
                     Some(augmented)
@@ -312,8 +396,22 @@ impl DeviceController {
                         .ok()
                         .map(|v| v.to_string());
                     self.fan_rpm_range = probed.device.info.fan_rpm_range;
+                    let (augmented, cache_updated) = resolve_cached_features(
+                        &probed.model,
+                        probed.device.info.pid,
+                        self.firmware.as_deref(),
+                        &probed.features,
+                        &mut self.hardware_cache,
+                        || command::get_fn_key_mode(&probed.device).is_ok(),
+                        || librazer::probe::has_hid_lamparray_for_pid(probed.device.info.pid),
+                    );
+                    if cache_updated {
+                        if let Err(e) = self.hardware_cache.save() {
+                            warn!("Failed to save hardware capability cache: {}", e);
+                        }
+                    }
                     self.model_override = Some(probed.model);
-                    self.probed_features = Some(probed.features);
+                    self.probed_features = Some(augmented);
                     self.device = Some(probed.device);
                     true
                 }

@@ -78,21 +78,29 @@ impl Default for DaemonConfig {
 }
 
 impl DaemonConfig {
+    /// Returns the default OS-specific machine-wide config directory.
+    ///
+    /// On Windows, resolves `FOLDERID_ProgramData` via `SHGetKnownFolderPath` (never trusting
+    /// mutable environment variables) so files are stored under `C:\ProgramData\bladehelper`.
+    #[cfg(windows)]
+    pub(crate) fn default_dir() -> Option<PathBuf> {
+        let base = known_program_data_dir().unwrap_or_else(|| PathBuf::from(r"C:\ProgramData"));
+        Some(base.join("bladehelper"))
+    }
+
+    /// Returns the default OS-specific config directory.
+    #[cfg(not(windows))]
+    pub(crate) fn default_dir() -> Option<PathBuf> {
+        ProjectDirs::from("com", "razer-laptop-tools", "bladehelper")
+            .map(|dirs| dirs.config_dir().to_path_buf())
+    }
+
     /// Returns the default OS-specific machine-wide config file path.
     ///
     /// On Windows, resolves `FOLDERID_ProgramData` via `SHGetKnownFolderPath` (never trusting
     /// mutable environment variables) so settings are stored at `C:\ProgramData\bladehelper\daemon.toml`.
-    #[cfg(windows)]
     pub fn default_path() -> Option<PathBuf> {
-        let base = known_program_data_dir().unwrap_or_else(|| PathBuf::from(r"C:\ProgramData"));
-        Some(base.join("bladehelper").join("daemon.toml"))
-    }
-
-    /// Returns the default OS-specific config file path.
-    #[cfg(not(windows))]
-    pub fn default_path() -> Option<PathBuf> {
-        ProjectDirs::from("com", "razer-laptop-tools", "bladehelper")
-            .map(|dirs| dirs.config_dir().join("daemon.toml"))
+        Self::default_dir().map(|dir| dir.join("daemon.toml"))
     }
 
     /// Loads config from `path`, returning defaults if the file doesn't exist or is a reparse point.
@@ -203,7 +211,7 @@ fn known_program_data_dir() -> Option<PathBuf> {
 /// Rejects NTFS symlinks / directory junctions / reparse points to prevent `LocalSystem`
 /// arbitrary file or DACL overwrite attacks.
 #[cfg(windows)]
-fn reject_reparse_point(path: &Path) -> std::io::Result<()> {
+pub(crate) fn reject_reparse_point(path: &Path) -> std::io::Result<()> {
     use std::os::windows::ffi::OsStrExt;
     use windows_sys::Win32::Storage::FileSystem::{
         GetFileAttributesW, FILE_ATTRIBUTE_REPARSE_POINT, INVALID_FILE_ATTRIBUTES,
@@ -228,7 +236,7 @@ fn reject_reparse_point(path: &Path) -> std::io::Result<()> {
 }
 
 #[cfg(not(windows))]
-fn reject_reparse_point(path: &Path) -> std::io::Result<()> {
+pub(crate) fn reject_reparse_point(path: &Path) -> std::io::Result<()> {
     let meta = fs::symlink_metadata(path)?;
     if meta.file_type().is_symlink() {
         return Err(std::io::Error::new(

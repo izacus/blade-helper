@@ -1,10 +1,11 @@
-use bladehelper_core::DaemonConfig;
+use bladehelper_core::{CachedHardwareProfile, DaemonConfig, HardwareCache};
 use bladehelper_daemon::controller::{
     effective_lid_logo_mode, keyboard_action_for_resume, keyboard_action_for_transition,
     lid_logo_action_for_resume, lid_logo_action_for_transition, needs_normal_device_mode_reset,
-    should_defer_lid_logo_change, target_mode_for_resume, target_mode_for_transition,
-    DeviceController, KeyboardLightingAction,
+    resolve_cached_features, should_defer_lid_logo_change, target_mode_for_resume,
+    target_mode_for_transition, DeviceController, KeyboardLightingAction,
 };
+use librazer::feature;
 use librazer::types::{LightsAlwaysOn, LogoMode, PerfMode, PowerSource, Rgb};
 
 #[test]
@@ -328,4 +329,136 @@ fn test_keyboard_lighting_action_for_ac_and_battery_transitions() {
             set_brightness: Some(128),
         })
     );
+}
+
+#[test]
+fn test_resolve_cached_features_probes_once_then_uses_cache() {
+    let mut cache = HardwareCache::default();
+    let base = &[feature::FAN, feature::PERF];
+
+    let mut fn_probes = 0;
+    let mut rgb_probes = 0;
+
+    // 1. Cache miss: probes both fn-key-row (true) and kbd-rgb (false)
+    let (feats, updated) = resolve_cached_features(
+        "RZ09-0427",
+        0x028c,
+        Some("1.1.0.0"),
+        base,
+        &mut cache,
+        || {
+            fn_probes += 1;
+            true
+        },
+        || {
+            rgb_probes += 1;
+            false
+        },
+    );
+    assert!(updated);
+    assert_eq!(fn_probes, 1);
+    assert_eq!(rgb_probes, 1);
+    assert_eq!(feats, vec![feature::FAN, feature::PERF, feature::FNKEYROW]);
+
+    // 2. Cache hit (including negative Some(false) for kbd-rgb): zero probes
+    let (feats2, updated2) = resolve_cached_features(
+        "RZ09-0427",
+        0x028c,
+        Some("1.1.0.0"),
+        base,
+        &mut cache,
+        || {
+            fn_probes += 1;
+            panic!("fn-key-row should be served from cache");
+        },
+        || {
+            rgb_probes += 1;
+            panic!("kbd-rgb should be served from cache");
+        },
+    );
+    assert!(!updated2);
+    assert_eq!(feats2, feats);
+
+    // 3. Firmware change invalidates cache and re-probes
+    let (feats3, updated3) = resolve_cached_features(
+        "RZ09-0427",
+        0x028c,
+        Some("1.2.0.0"),
+        base,
+        &mut cache,
+        || {
+            fn_probes += 1;
+            true
+        },
+        || {
+            rgb_probes += 1;
+            true
+        },
+    );
+    assert!(updated3);
+    assert_eq!(fn_probes, 2);
+    assert_eq!(rgb_probes, 2);
+    assert_eq!(
+        feats3,
+        vec![
+            feature::FAN,
+            feature::PERF,
+            feature::FNKEYROW,
+            feature::KBDRGB
+        ]
+    );
+}
+
+#[test]
+fn test_resolve_cached_features_descriptor_wins_and_partial_cache_fills_missing() {
+    // Descriptor already has both -> no probes, no cache write
+    let mut cache = HardwareCache::default();
+    let full = &[feature::PERF, feature::FNKEYROW, feature::KBDRGB];
+    let (feats, updated) = resolve_cached_features(
+        "RZ09-0530",
+        0x02c5,
+        Some("1.4.0.0"),
+        full,
+        &mut cache,
+        || panic!("fn-key-row already in descriptor"),
+        || panic!("kbd-rgb already in descriptor"),
+    );
+    assert!(!updated);
+    assert_eq!(feats, full.to_vec());
+    assert!(cache.models.is_empty());
+
+    // Partial cache (fn_key_row known, kbd_rgb None) -> only probes kbd_rgb
+    cache.upsert(
+        "RZ09-0530".to_string(),
+        CachedHardwareProfile {
+            pid: 0x02c5,
+            firmware: Some("1.4.0.0".to_string()),
+            fn_key_row: Some(true),
+            kbd_rgb: None,
+        },
+    );
+    let mut rgb_probes = 0;
+    let (feats2, updated2) = resolve_cached_features(
+        "RZ09-0530",
+        0x02c5,
+        Some("1.4.0.0"),
+        &[feature::PERF],
+        &mut cache,
+        || panic!("fn-key-row already cached"),
+        || {
+            rgb_probes += 1;
+            true
+        },
+    );
+    assert!(updated2);
+    assert_eq!(rgb_probes, 1);
+    assert_eq!(
+        feats2,
+        vec![feature::PERF, feature::FNKEYROW, feature::KBDRGB]
+    );
+    let saved = cache
+        .get_valid("RZ09-0530", 0x02c5, Some("1.4.0.0"))
+        .unwrap();
+    assert_eq!(saved.fn_key_row, Some(true));
+    assert_eq!(saved.kbd_rgb, Some(true));
 }
