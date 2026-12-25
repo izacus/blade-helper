@@ -12,13 +12,14 @@ global Theme {
     out property <color> tile-pressed: dark ? #3e3e3e : #dfe2e6;
     out property <color> tile-disabled: dark ? #202020 : #f0f0f0;
     out property <color> border: dark ? #3a3a3a : #d5d9df;
-    out property <color> border-default: dark ? #6a6a6a : #9aa0a6;
-    out property <color> focus-ring: Palette.accent-background;
+    out property <color> border-default: dark ? #888888 : #6e7681;
+    // High-contrast Fluent focus ring (always visible even on active accent-colored controls)
+    out property <color> focus-ring: dark ? #ffffff : #1a1a1a;
 
-    // Typography
+    // Typography (WCAG AA compliant in both Light and Dark mode)
     out property <color> fg: dark ? #f3f3f3 : #1a1a1a;
     out property <color> fg-muted: dark ? #b8b8b8 : #525860;
-    out property <color> fg-subtle: dark ? #8e8e8e : #6c737d;
+    out property <color> fg-subtle: dark ? #969696 : #5c636d;
     out property <color> fg-disabled: dark ? #5c5c5c : #a5abb3;
 
     // Semantic & system accents (UI highlights follow Windows accent color)
@@ -58,6 +59,18 @@ component ModeTile inherits Rectangle {
     callback clicked();
 
     forward-focus: fs;
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-checkable: true;
+    accessible-checked: root.active;
+    accessible-description: root.active ? "Active"
+        : root.default-selected ? "Saved default for this power state"
+        : "";
+    accessible-action-default => {
+        if (root.enabled) {
+            root.clicked();
+        }
+    }
     height: 58px;
     border-radius: 6px;
     background: !root.enabled ? Theme.tile-disabled
@@ -65,8 +78,11 @@ component ModeTile inherits Rectangle {
         : root.active ? root.active-tint
         : touch.has-hover ? Theme.tile-hover
         : Theme.tile;
-    border-width: (root.active || fs.has-focus) ? 2px : (root.default-selected ? 1.5px : 1px);
-    border-color: fs.has-focus ? Theme.focus-ring
+    border-width: (!root.enabled) ? 1px
+        : (root.active || fs.has-focus) ? 2px
+        : (root.default-selected ? 1.5px : 1px);
+    border-color: !root.enabled ? Theme.border
+        : fs.has-focus ? Theme.focus-ring
         : root.active ? root.active-color
         : root.default-selected ? Theme.border-default
         : Theme.border;
@@ -127,6 +143,7 @@ component ModeTile inherits Rectangle {
 // Keyboard-accessible compact pill button
 component PillButton inherits Rectangle {
     in property <string> label;
+    in property <string> accessible-name: root.label;
     in property <bool> active: false;
     in property <bool> enabled: true;
     in property <color> active-border: Theme.accent-blue;
@@ -134,6 +151,15 @@ component PillButton inherits Rectangle {
     callback clicked();
 
     forward-focus: fs;
+    accessible-role: button;
+    accessible-label: root.accessible-name;
+    accessible-checkable: true;
+    accessible-checked: root.active;
+    accessible-action-default => {
+        if (root.enabled) {
+            root.clicked();
+        }
+    }
     height: 28px;
     border-radius: 5px;
     background: !root.enabled ? Theme.tile-disabled
@@ -141,8 +167,11 @@ component PillButton inherits Rectangle {
         : root.active ? root.active-fill
         : touch.has-hover ? Theme.tile-hover
         : Theme.tile;
-    border-width: (root.active || fs.has-focus) ? 1.5px : 1px;
-    border-color: fs.has-focus ? Theme.focus-ring
+    border-width: !root.enabled ? 1px
+        : (root.active || fs.has-focus) ? 1.5px
+        : 1px;
+    border-color: !root.enabled ? Theme.border
+        : fs.has-focus ? Theme.focus-ring
         : root.active ? root.active-border
         : Theme.border;
 
@@ -281,18 +310,47 @@ component BatteryLimitSlider inherits Rectangle {
     }
 
     forward-focus: fs;
+    accessible-role: slider;
+    accessible-label: "Battery charge limit";
+    accessible-value: root.care-enabled ? (root.charge-limit + "%") : "Off (100%)";
+    accessible-description: "Current battery charge " + root.battery-charge-pct + "%";
+    accessible-value-minimum: 50;
+    accessible-value-maximum: 100;
+    accessible-value-step: 5;
+    accessible-action-decrement => {
+        if (root.enabled) {
+            if (!root.care-enabled) {
+                root.care-enabled = true;
+                root.charge-limit = 80;
+                root.committed(root.care-enabled, root.charge-limit);
+            } else if (root.charge-limit > 50) {
+                root.charge-limit = root.charge-limit - 5;
+                root.committed(root.care-enabled, root.charge-limit);
+            }
+        }
+    }
+    accessible-action-increment => {
+        if (root.enabled && root.care-enabled) {
+            if (root.charge-limit < 80) {
+                root.charge-limit = root.charge-limit + 5;
+            } else {
+                root.care-enabled = false;
+            }
+            root.committed(root.care-enabled, root.charge-limit);
+        }
+    }
     height: 24px;
     horizontal-stretch: 1;
     background: transparent;
 
-    // Unfilled Fluent track
+    // Unfilled Fluent track (WCAG 1.4.11 >= 3:1 contrast)
     Rectangle {
         x: root.track-x;
         y: (parent.height - 4px) / 2;
         width: root.track-w;
         height: 4px;
         border-radius: 2px;
-        background: Theme.dark ? #555555 : #b8bec6;
+        background: Theme.dark ? #767676 : #8a9199;
     }
 
     // Blue track fill showing current battery charge %
@@ -313,7 +371,7 @@ component BatteryLimitSlider inherits Rectangle {
         height: 18px;
         border-radius: 9px;
         background: Theme.dark ? #454545 : #ffffff;
-        border-width: fs.has-focus ? 1.5px : 1px;
+        border-width: fs.has-focus ? 2px : 1px;
         border-color: fs.has-focus ? Theme.focus-ring : Theme.border-default;
 
         Rectangle {
@@ -329,23 +387,39 @@ component BatteryLimitSlider inherits Rectangle {
     fs := FocusScope {
         enabled: root.enabled;
         key-pressed(event) => {
-            if (event.text == Key.LeftArrow) {
+            if (event.text == Key.LeftArrow || event.text == Key.DownArrow) {
                 if (!root.care-enabled) {
                     root.care-enabled = true;
                     root.charge-limit = 80;
+                    root.committed(root.care-enabled, root.charge-limit);
                 } else if (root.charge-limit > 50) {
                     root.charge-limit = root.charge-limit - 5;
+                    root.committed(root.care-enabled, root.charge-limit);
                 }
-                root.committed(root.care-enabled, root.charge-limit);
                 return accept;
             }
-            if (event.text == Key.RightArrow) {
+            if (event.text == Key.RightArrow || event.text == Key.UpArrow) {
                 if (root.care-enabled) {
                     if (root.charge-limit < 80) {
                         root.charge-limit = root.charge-limit + 5;
                     } else {
                         root.care-enabled = false;
                     }
+                    root.committed(root.care-enabled, root.charge-limit);
+                }
+                return accept;
+            }
+            if (event.text == Key.Home) {
+                if (!root.care-enabled || root.charge-limit != 50) {
+                    root.care-enabled = true;
+                    root.charge-limit = 50;
+                    root.committed(root.care-enabled, root.charge-limit);
+                }
+                return accept;
+            }
+            if (event.text == Key.End) {
+                if (root.care-enabled) {
+                    root.care-enabled = false;
                     root.committed(root.care-enabled, root.charge-limit);
                 }
                 return accept;
@@ -467,8 +541,13 @@ export component MainWindow inherits Window {
     callback display-refresh-rate-selected(int);
     callback display-drr-toggled(bool);
 
+    // Focus helper called when popup is shown so Escape works immediately
+    public function focus-root() {
+        root-fs.focus();
+    }
+
     // Global Escape key handler to dismiss the popup cleanly
-    FocusScope {
+    root-fs := FocusScope {
         key-pressed(event) => {
             if (event.text == Key.Escape) {
                 root.close-clicked();
@@ -528,6 +607,9 @@ export component MainWindow inherits Window {
                         width: 26px;
                         height: 26px;
                         border-radius: 5px;
+                        accessible-role: button;
+                        accessible-label: "Hide RHelper to system tray";
+                        accessible-action-default => { root.close-clicked(); }
                         background: close-touch.pressed ? Theme.tile-pressed
                             : close-touch.has-hover ? Theme.tile-hover
                             : transparent;
@@ -1004,8 +1086,11 @@ export component MainWindow inherits Window {
                         if root.has-kbd-backlight: Slider {
                             minimum: 0;
                             maximum: 255;
+                            step: 13;
                             value: root.keyboard-brightness;
                             enabled: root.connected;
+                            accessible-label: "Keyboard backlight brightness";
+                            accessible-value: Math.round(root.keyboard-brightness * 100 / 255) + "%";
                             changed(v) => {
                                 root.keyboard-brightness = Math.round(v);
                             }
@@ -1021,6 +1106,9 @@ export component MainWindow inherits Window {
                             Rectangle {
                                 height: 22px;
                                 border-radius: 4px;
+                                accessible-role: button;
+                                accessible-label: "Open Windows Dynamic Lighting settings";
+                                accessible-action-default => { root.open-dynamic-lighting(); }
                                 background: dl-touch.pressed ? Theme.tile-pressed
                                     : dl-touch.has-hover ? Theme.tile-hover
                                     : transparent;

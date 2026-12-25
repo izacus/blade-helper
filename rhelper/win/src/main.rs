@@ -965,6 +965,7 @@ mod app {
                     error!("Failed to show window: {}", e);
                     return;
                 }
+                w.invoke_focus_root();
                 position_and_focus_window(true, true);
                 Timer::single_shot(Duration::from_millis(30), || {
                     position_and_focus_window(false, true);
