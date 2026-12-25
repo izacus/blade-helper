@@ -86,9 +86,10 @@ Power efficiency is a **core design goal** of both `rhelper-daemon` and `rhelper
    - On Windows, it must subscribe to OS power-source change notifications (`GUID_ACDC_POWER_SOURCE` via `PowerSettingRegisterNotification` with `DEVICE_NOTIFY_CALLBACK`, plus suspend/resume notifications via `PowerRegisterSuspendResumeNotification`), querying the EC only on startup, on actual OS power transitions, on resume from sleep/Modern Standby/hibernate, and on explicit IPC requests from the UI.
    - On **daemon startup** (before accepting IPC requests) and on **wakeup from sleep, Modern Standby, or hibernate**, `rhelper-daemon` must drop any stale USB HID handle (on resume), reconnect, and reconcile all configured EC states (performance mode for the current power state and lid logo state) even if the power source did not change.
    - Polling is permitted only as a fallback if OS power-notification registration fails.
-2. **Zero Idle UI Activity**:
+2. **Zero Idle UI Activity & Non-Blocking Async I/O**:
    - When the `rhelper-win` popup is hidden in the system tray, it must perform **zero** IPC/USB telemetry requests and minimize background timer wakeups (preferring event-driven wakeups for tray clicks, menu actions, and single-instance signals rather than tight polling loops).
    - Periodic telemetry refreshes run **only** while the popup window is actively visible.
+   - All potentially slow OS, IPC, USB HID, and Windows Display API calls (`QueryDisplayConfig`, `SetDisplayConfig`, `ChangeDisplaySettingsExW`, named-pipe IPC requests) must execute asynchronously off the UI event-loop thread so startup, tray opening, and user interactions never hang or stutter.
 
 ## Installation & Packaging (Windows MSI)
 

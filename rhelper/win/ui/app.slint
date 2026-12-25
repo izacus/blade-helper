@@ -927,7 +927,9 @@ export component MainWindow inherits Window {
 
                         SectionHeader {
                             icon-commands: "M 3 5 H 21 V 16 H 3 Z M 8 19 H 16 M 12 16 V 19";
-                            title: "Laptop Display: " + root.display-current-hz + "Hz" + (root.display-drr-enabled ? " (Dynamic)" : "");
+                            title: root.display-drr-enabled
+                                ? ("Laptop Display: " + root.display-min-hz + "–" + root.display-max-hz + "Hz (Dynamic)")
+                                : ("Laptop Display: " + root.display-current-hz + "Hz");
                         }
 
                         HorizontalLayout {

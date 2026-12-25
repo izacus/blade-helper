@@ -16,14 +16,15 @@ mod app {
     };
     use log::{debug, error, warn};
     use rhelper_core::{ipc, DaemonConfig, DeviceSnapshot, Request, Response};
-    use rhelper_win::battery_power::read_battery_telemetry;
+    use rhelper_win::battery_power::{read_battery_telemetry, BatteryTelemetry};
     use rhelper_win::capabilities::UiCapabilities;
     use rhelper_win::display::{
-        query_internal_display, set_internal_drr, set_internal_refresh_rate,
+        query_internal_display, set_internal_drr, set_internal_refresh_rate, InternalDisplayState,
     };
-    use slint::{CloseRequestResponse, ComponentHandle, SharedString, Timer, TimerMode};
+    use slint::{CloseRequestResponse, ComponentHandle, SharedString, Timer, TimerMode, Weak};
     use std::cell::Cell;
     use std::rc::Rc;
+    use std::sync::{mpsc, OnceLock};
     use std::time::{Duration, Instant};
     use tray_icon::{menu::MenuEvent, MouseButton, MouseButtonState, TrayIconEvent};
     use windows_sys::Win32::Foundation::{
@@ -265,7 +266,7 @@ mod app {
         }
     }
 
-    fn apply_snapshot(ui: &MainWindow, snap: &DeviceSnapshot) {
+    fn apply_snapshot(ui: &MainWindow, snap: &DeviceSnapshot, bat: &BatteryTelemetry) {
         ui.set_connected(true);
         ui.set_device_name(SharedString::from(format!(
             "RHelper — {}",
@@ -341,11 +342,8 @@ mod app {
             ui.set_battery_charge_limit(care.limit as i32);
         }
         ui.set_one_time_charge(snap.one_time_charge == Some(OneTimeCharge::Enable));
-        let bat = read_battery_telemetry();
-        ui.set_battery_power_text(SharedString::from(bat.power_text));
+        ui.set_battery_power_text(SharedString::from(bat.power_text.clone()));
         ui.set_battery_charge_pct(bat.charge_percent.unwrap_or(0) as i32);
-
-        apply_display_state(ui);
 
         if let Some(b) = snap.keyboard_brightness {
             ui.set_keyboard_brightness(b as i32);
@@ -366,8 +364,7 @@ mod app {
         ui.set_status_message(SharedString::from(""));
     }
 
-    fn apply_display_state(ui: &MainWindow) {
-        let disp = query_internal_display();
+    fn apply_display_state_value(ui: &MainWindow, disp: &InternalDisplayState) {
         ui.set_has_display_control(disp.available);
         ui.set_has_display_drr(disp.available && disp.drr_supported);
         if disp.available {
@@ -378,24 +375,113 @@ mod app {
         }
     }
 
+    enum WorkerCmd {
+        Ipc {
+            ui: Weak<MainWindow>,
+            request: Request,
+        },
+        QueryDisplay {
+            ui: Weak<MainWindow>,
+        },
+        SetDisplayHz {
+            ui: Weak<MainWindow>,
+            hz: u32,
+        },
+        SetDisplayDrr {
+            ui: Weak<MainWindow>,
+            enable: bool,
+        },
+    }
+
+    static WORKER_TX: OnceLock<mpsc::Sender<WorkerCmd>> = OnceLock::new();
+
+    fn worker_tx() -> &'static mpsc::Sender<WorkerCmd> {
+        WORKER_TX.get_or_init(|| {
+            let (tx, rx) = mpsc::channel::<WorkerCmd>();
+            std::thread::spawn(move || {
+                while let Ok(cmd) = rx.recv() {
+                    match cmd {
+                        WorkerCmd::Ipc { ui, request } => {
+                            let res = ipc::send_default_request(&request);
+                            let bat = read_battery_telemetry();
+                            let _ = slint::invoke_from_event_loop(move || {
+                                let Some(w) = ui.upgrade() else { return };
+                                match res {
+                                    Ok(Response::Status { snapshot }) => {
+                                        apply_snapshot(&w, &snapshot, &bat);
+                                    }
+                                    Ok(Response::Pong) => {}
+                                    Ok(Response::Error { message }) => {
+                                        warn!("Daemon returned error: {}", message);
+                                        w.set_status_message(SharedString::from(format!(
+                                            "Error: {}",
+                                            message
+                                        )));
+                                    }
+                                    Err(e) => {
+                                        debug!("IPC request failed: {}", e);
+                                        w.set_connected(false);
+                                        w.set_device_name(SharedString::from(
+                                            "rhelper-daemon offline",
+                                        ));
+                                        w.set_status_message(SharedString::from(format!(
+                                            "Cannot reach rhelper-daemon ({}). Start rhelper-daemon first.",
+                                            e
+                                        )));
+                                    }
+                                }
+                            });
+                        }
+                        WorkerCmd::QueryDisplay { ui } => {
+                            let disp = query_internal_display();
+                            let _ = slint::invoke_from_event_loop(move || {
+                                if let Some(w) = ui.upgrade() {
+                                    apply_display_state_value(&w, &disp);
+                                }
+                            });
+                        }
+                        WorkerCmd::SetDisplayHz { ui, hz } => {
+                            let err = set_internal_refresh_rate(hz).err();
+                            let disp = query_internal_display();
+                            let _ = slint::invoke_from_event_loop(move || {
+                                if let Some(w) = ui.upgrade() {
+                                    if let Some(e) = err {
+                                        warn!("Failed to set display refresh rate: {}", e);
+                                        w.set_status_message(SharedString::from(e));
+                                    }
+                                    apply_display_state_value(&w, &disp);
+                                }
+                            });
+                        }
+                        WorkerCmd::SetDisplayDrr { ui, enable } => {
+                            let err = set_internal_drr(enable).err();
+                            let disp = query_internal_display();
+                            let _ = slint::invoke_from_event_loop(move || {
+                                if let Some(w) = ui.upgrade() {
+                                    if let Some(e) = err {
+                                        warn!("Failed to toggle dynamic refresh rate: {}", e);
+                                        w.set_status_message(SharedString::from(e));
+                                    }
+                                    apply_display_state_value(&w, &disp);
+                                }
+                            });
+                        }
+                    }
+                }
+            });
+            tx
+        })
+    }
+
+    fn apply_display_state(ui: &MainWindow) {
+        let _ = worker_tx().send(WorkerCmd::QueryDisplay { ui: ui.as_weak() });
+    }
+
     fn send_and_update(ui: &MainWindow, request: Request) {
-        match ipc::send_default_request(&request) {
-            Ok(Response::Status { snapshot }) => apply_snapshot(ui, &snapshot),
-            Ok(Response::Pong) => {}
-            Ok(Response::Error { message }) => {
-                warn!("Daemon returned error: {}", message);
-                ui.set_status_message(SharedString::from(format!("Error: {}", message)));
-            }
-            Err(e) => {
-                debug!("IPC request failed: {}", e);
-                ui.set_connected(false);
-                ui.set_device_name(SharedString::from("rhelper-daemon offline"));
-                ui.set_status_message(SharedString::from(format!(
-                    "Cannot reach rhelper-daemon ({}). Start rhelper-daemon first.",
-                    e
-                )));
-            }
-        }
+        let _ = worker_tx().send(WorkerCmd::Ipc {
+            ui: ui.as_weak(),
+            request,
+        });
     }
 
     pub fn run() -> Result<(), Box<dyn std::error::Error>> {
@@ -680,30 +766,25 @@ mod app {
         {
             let weak = ui.as_weak();
             ui.on_display_refresh_rate_selected(move |hz| {
-                if let Some(w) = weak.upgrade() {
-                    if let Err(e) = set_internal_refresh_rate(hz as u32) {
-                        warn!("Failed to set display refresh rate: {}", e);
-                        w.set_status_message(SharedString::from(e));
-                    }
-                    apply_display_state(&w);
-                }
+                let _ = worker_tx().send(WorkerCmd::SetDisplayHz {
+                    ui: weak.clone(),
+                    hz: hz as u32,
+                });
             });
         }
         {
             let weak = ui.as_weak();
             ui.on_display_drr_toggled(move |enable| {
-                if let Some(w) = weak.upgrade() {
-                    if let Err(e) = set_internal_drr(enable) {
-                        warn!("Failed to toggle dynamic refresh rate: {}", e);
-                        w.set_status_message(SharedString::from(e));
-                    }
-                    apply_display_state(&w);
-                }
+                let _ = worker_tx().send(WorkerCmd::SetDisplayDrr {
+                    ui: weak.clone(),
+                    enable,
+                });
             });
         }
 
         // Initial state fetch
         send_and_update(&ui, Request::GetStatus);
+        apply_display_state(&ui);
 
         // Show popup on launch unless started with --minimized / --tray (for login autostart)
         let start_minimized = std::env::args().any(|a| a == "--minimized" || a == "--tray");
@@ -724,6 +805,7 @@ mod app {
             if instance_guard.poll_show_signal() {
                 if let Some(w) = ui_tray.upgrade() {
                     send_and_update(&w, Request::GetStatus);
+                    apply_display_state(&w);
                     let _ = w.show();
                     position_and_focus_window();
                     Timer::single_shot(Duration::from_millis(30), position_and_focus_window);
@@ -762,6 +844,7 @@ mod app {
                             focused_tray.set(false);
                         } else {
                             send_and_update(&w, Request::GetStatus);
+                            apply_display_state(&w);
                             if let Err(e) = w.show() {
                                 error!("Failed to show window: {}", e);
                             } else {
@@ -784,6 +867,7 @@ mod app {
                 };
                 if event.id == tray_ids.show {
                     send_and_update(&w, Request::GetStatus);
+                    apply_display_state(&w);
                     let _ = w.show();
                     position_and_focus_window();
                     Timer::single_shot(Duration::from_millis(30), position_and_focus_window);
