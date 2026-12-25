@@ -2,14 +2,14 @@
      xmlns:util="http://wixtoolset.org/schemas/v4/wxs/util">
   <Package
       Name="BladeHelper"
-      Manufacturer="razer-laptop-tools"
+      Manufacturer="blade-helper"
       Version="$(var.ProductVersion)"
       UpgradeCode="D9F4A7C2-8B1E-4E3A-9C6F-2A5D8E1B4F70"
       Scope="perMachine">
 
     <SummaryInformation
         Description="BladeHelper — Lightweight Razer Blade Control Panel and Background Service"
-        Manufacturer="razer-laptop-tools" />
+        Manufacturer="blade-helper" />
 
     <MajorUpgrade
         AllowSameVersionUpgrades="yes"

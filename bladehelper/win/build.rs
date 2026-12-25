@@ -18,7 +18,7 @@ fn main() {
             res.set_language(0x0409);
             res.set("FileDescription", "BladeHelper — Razer Laptop Control UI");
             res.set("ProductName", "BladeHelper");
-            res.set("CompanyName", "razer-laptop-tools");
+            res.set("CompanyName", "blade-helper");
             res.set(
                 "LegalCopyright",
                 "Copyright (c) 2024-2026 BladeHelper contributors (MIT source; binary GPL-3.0 via Slint)",

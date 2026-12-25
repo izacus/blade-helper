@@ -14,7 +14,7 @@ fn main() {
             res.set_language(0x0409);
             res.set("FileDescription", "BladeHelper Background Service");
             res.set("ProductName", "BladeHelper");
-            res.set("CompanyName", "razer-laptop-tools");
+            res.set("CompanyName", "blade-helper");
             res.set(
                 "LegalCopyright",
                 "Copyright (c) razer-laptop-tools contributors (MIT License)",
