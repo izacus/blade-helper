@@ -109,6 +109,11 @@ impl DaemonConfig {
     pub fn save_to(&self, path: &PathBuf) -> std::io::Result<()> {
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent)?;
+        }
+        let body = toml::to_string_pretty(self)
+            .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
+        fs::write(path, body)?;
+        if let Some(parent) = path.parent() {
             if let Err(e) = restrict_path_permissions(parent) {
                 log::warn!(
                     "Could not restrict permissions on config dir {}: {}",
@@ -117,9 +122,6 @@ impl DaemonConfig {
                 );
             }
         }
-        let body = toml::to_string_pretty(self)
-            .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
-        fs::write(path, body)?;
         if let Err(e) = restrict_path_permissions(path) {
             log::warn!(
                 "Could not restrict permissions on config file {}: {}",
@@ -145,10 +147,50 @@ impl DaemonConfig {
 #[cfg(windows)]
 pub const RESTRICTED_SDDL: &str = "D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)";
 
+/// Returns `true` if the current Windows process is running elevated (Administrator or `SYSTEM`).
+#[cfg(windows)]
+fn is_process_elevated() -> bool {
+    use std::ptr;
+    use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
+    use windows_sys::Win32::Security::{
+        GetTokenInformation, TokenElevation, TOKEN_ELEVATION, TOKEN_QUERY,
+    };
+    use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+
+    unsafe {
+        let mut token: HANDLE = ptr::null_mut();
+        if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) == 0 {
+            return false;
+        }
+        let mut elevation = TOKEN_ELEVATION { TokenIsElevated: 0 };
+        let mut ret_len: u32 = 0;
+        let ok = GetTokenInformation(
+            token,
+            TokenElevation,
+            (&mut elevation as *mut TOKEN_ELEVATION).cast(),
+            std::mem::size_of::<TOKEN_ELEVATION>() as u32,
+            &mut ret_len,
+        );
+        CloseHandle(token);
+        ok != 0 && elevation.TokenIsElevated != 0
+    }
+}
+
 /// Restricts filesystem permissions on `path` so unprivileged users and other services
 /// cannot read or modify the daemon configuration.
+///
+/// Only applies the `SYSTEM` + `Administrators`-only DACL when the current process is
+/// running elevated (e.g., as a `LocalSystem` Windows Service or elevated admin), so a
+/// non-elevated foreground process does not lock itself out of its own config directory.
 #[cfg(windows)]
 pub fn restrict_path_permissions(path: &Path) -> std::io::Result<()> {
+    if !is_process_elevated() {
+        log::debug!(
+            "Skipping SYSTEM/Administrators-only ACL on {} (process is not elevated)",
+            path.display()
+        );
+        return Ok(());
+    }
     use std::ffi::OsStr;
     use std::os::windows::ffi::OsStrExt;
     use std::ptr;

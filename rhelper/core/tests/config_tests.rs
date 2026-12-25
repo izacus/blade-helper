@@ -27,6 +27,25 @@ fn test_daemon_config_defaults_from_empty() {
     assert_eq!(parsed.saved_lid_logo_mode, None);
 }
 
+#[test]
+fn test_save_to_and_load_from_disk_roundtrip() {
+    let dir = std::env::temp_dir().join(format!("rhelper-save-test-{}", std::process::id()));
+    let file = dir.join("daemon.toml");
+    let cfg = DaemonConfig {
+        disable_lid_logo_on_battery: true,
+        saved_lid_logo_mode: Some(LogoMode::Static),
+        ..DaemonConfig::default()
+    };
+
+    // Save twice to ensure directory/file permissions don't lock out subsequent writes
+    cfg.save_to(&file).unwrap();
+    cfg.save_to(&file).unwrap();
+
+    let loaded = DaemonConfig::load_from(&file);
+    assert_eq!(loaded, cfg);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[cfg(windows)]
 #[test]
 fn test_default_path_uses_program_data() {
