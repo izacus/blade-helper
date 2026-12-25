@@ -1,6 +1,7 @@
 use bladehelper_win::battery_power::{
-    compute_battery_percent, format_battery_power_mw, BATTERY_UNKNOWN_RATE,
+    compute_battery_percent, format_battery_power_mw, format_battery_wear, BATTERY_UNKNOWN_RATE,
 };
+use librazer::battery::{BatteryHealth, CapacityUnit};
 
 #[test]
 fn test_format_battery_power_charging_and_discharging() {
@@ -27,4 +28,21 @@ fn test_compute_battery_percent() {
     assert_eq!(compute_battery_percent(57600, 72000), Some(80));
     // Clamps above 100% if firmware reports remaining > max
     assert_eq!(compute_battery_percent(75000, 72000), Some(100));
+}
+
+#[test]
+fn test_format_battery_wear() {
+    assert_eq!(format_battery_wear(None), "");
+    let fresh = BatteryHealth::from_capacities(72400, 72000, CapacityUnit::MilliwattHours, None);
+    assert_eq!(
+        format_battery_wear(fresh),
+        "Battery wear: 0.0% (72.4 / 72.0 Wh)"
+    );
+    let worn = BatteryHealth::from_capacities(68976, 72000, CapacityUnit::MilliwattHours, None);
+    assert_eq!(
+        format_battery_wear(worn),
+        "Battery wear: 4.2% (69.0 / 72.0 Wh)"
+    );
+    let rel = BatteryHealth::from_capacities(92, 100, CapacityUnit::Relative, None);
+    assert_eq!(format_battery_wear(rel), "Battery wear: 8.0%");
 }

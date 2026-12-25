@@ -186,11 +186,12 @@ impl BladeDevice {
             state.fn_key_mode = command::get_fn_key_mode(&self.inner).ok();
         }
 
-        // Battery care, one-time charge & power source
+        // Battery care, one-time charge, wear & power source
         if self.supports("battery-care") {
             state.battery_care = command::get_battery_charge_limit(&self.inner).ok();
             state.one_time_charge = command::get_one_time_charge(&self.inner).ok();
         }
+        state.battery_health = librazer::battery::read_battery_health();
         state.power_source = command::get_power_source(&self.inner).ok();
 
         // Logo mode
@@ -266,6 +267,11 @@ impl BladeDevice {
                 }
                 let care = command::get_battery_charge_limit(&self.inner)?;
                 Ok(SettingValue::BatteryCare(care))
+            }
+            Setting::BatteryWear => {
+                let health = librazer::battery::read_battery_health()
+                    .ok_or_else(|| Error::FeatureNotSupported("battery-wear".to_string()))?;
+                Ok(SettingValue::BatteryWear(health))
             }
             Setting::OneTimeCharge => {
                 if !self.supports("battery-care") {
@@ -348,6 +354,11 @@ impl BladeDevice {
                     return Err(Error::FeatureNotSupported("battery-care".to_string()));
                 }
                 command::set_battery_charge_limit(&self.inner, care)?;
+            }
+            SettingValue::BatteryWear(_) => {
+                return Err(Error::FeatureNotSupported(
+                    "battery-wear is read-only".to_string(),
+                ));
             }
             SettingValue::OneTimeCharge(mode) => {
                 if !self.supports("battery-care") {

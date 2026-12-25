@@ -1,3 +1,4 @@
+use librazer::battery::BatteryHealth;
 use librazer::types::{
     BatteryChargeLimit, CpuBoost, FanMode, FnKeyMode, GpuBoost, LightsAlwaysOn, LogoMode,
     MaxFanSpeedMode, OneTimeCharge, PerfMode, PowerSource, Rgb,
@@ -15,6 +16,7 @@ pub enum Setting {
     FnKeyMode,
     LogoMode,
     BatteryCare,
+    BatteryWear,
     OneTimeCharge,
     Charger,
     LightsAlwaysOn,
@@ -39,6 +41,7 @@ pub enum SettingValue {
     FnKeyMode(FnKeyMode),
     LogoMode(LogoMode),
     BatteryCare(BatteryChargeLimit),
+    BatteryWear(BatteryHealth),
     OneTimeCharge(OneTimeCharge),
     Charger(PowerSource),
     LightsAlwaysOn(LightsAlwaysOn),
@@ -57,6 +60,7 @@ pub struct DeviceState {
     pub fn_key_mode: Option<FnKeyMode>,
     pub logo_mode: Option<LogoMode>,
     pub battery_care: Option<BatteryChargeLimit>,
+    pub battery_health: Option<BatteryHealth>,
     pub one_time_charge: Option<OneTimeCharge>,
     pub power_source: Option<PowerSource>,
     pub lights_always_on: Option<LightsAlwaysOn>,
@@ -76,6 +80,8 @@ pub struct JsonDeviceState {
     pub logo_mode: Option<String>,
     pub battery_care: Option<String>,
     pub battery_charge_limit: Option<u8>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub battery_health: Option<BatteryHealth>,
     pub one_time_charge: Option<String>,
     pub power_source: Option<String>,
     pub lights_always_on: Option<String>,
@@ -102,6 +108,7 @@ impl From<&DeviceState> for JsonDeviceState {
                 }
             }),
             battery_charge_limit: state.battery_care.map(|c| c.limit),
+            battery_health: state.battery_health,
             one_time_charge: state.one_time_charge.map(|m| format!("{:?}", m)),
             power_source: state.power_source.map(|p| p.to_string()),
             lights_always_on: state.lights_always_on.map(|m| format!("{:?}", m)),
@@ -161,6 +168,7 @@ impl std::fmt::Display for SettingValue {
                     write!(f, "Disable")
                 }
             }
+            SettingValue::BatteryWear(health) => write!(f, "{}", health),
             SettingValue::OneTimeCharge(mode) => write!(f, "{:?}", mode),
             SettingValue::Charger(source) => write!(f, "{}", source),
             SettingValue::LightsAlwaysOn(lights) => write!(f, "{:?}", lights),
@@ -216,15 +224,33 @@ mod tests {
             SettingValue::Charger(PowerSource::UsbC).to_string(),
             "USB-C"
         );
+        let health = BatteryHealth::from_capacities(
+            68976,
+            72000,
+            librazer::battery::CapacityUnit::MilliwattHours,
+            None,
+        )
+        .unwrap();
+        assert_eq!(
+            SettingValue::BatteryWear(health).to_string(),
+            "4.2% (69.0 / 72.0 Wh)"
+        );
     }
 
     #[test]
     fn test_json_device_state_from() {
+        let health = BatteryHealth::from_capacities(
+            68976,
+            72000,
+            librazer::battery::CapacityUnit::MilliwattHours,
+            Some(25),
+        );
         let state = DeviceState {
             perf_mode: Some(PerfMode::Performance),
             fan_rpm_actual: Some(vec![3400, 3200]),
             fn_key_mode: Some(FnKeyMode::Function),
             battery_care: Some(BatteryChargeLimit::enabled(65).unwrap()),
+            battery_health: health,
             one_time_charge: Some(OneTimeCharge::Enable),
             power_source: Some(PowerSource::UsbC),
             ..Default::default()
@@ -235,6 +261,7 @@ mod tests {
         assert_eq!(json.fn_key_mode.as_deref(), Some("Function"));
         assert_eq!(json.battery_care.as_deref(), Some("Enable"));
         assert_eq!(json.battery_charge_limit, Some(65));
+        assert_eq!(json.battery_health, health);
         assert_eq!(json.one_time_charge.as_deref(), Some("Enable"));
         assert_eq!(json.power_source.as_deref(), Some("USB-C"));
 

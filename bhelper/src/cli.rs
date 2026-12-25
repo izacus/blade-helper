@@ -201,6 +201,8 @@ pub enum SettingName {
     Logo,
     /// Battery care mode
     BatteryCare,
+    /// Battery wear and capacity health
+    BatteryWear,
     /// One-time full charge override
     OneTimeCharge,
     /// Power source / charger type
@@ -287,6 +289,14 @@ mod tests {
             cli.command,
             Commands::Get {
                 setting: SettingName::OneTimeCharge
+            }
+        ));
+
+        let cli = Cli::try_parse_from(["bhelper", "get", "battery-wear"]).unwrap();
+        assert!(matches!(
+            cli.command,
+            Commands::Get {
+                setting: SettingName::BatteryWear
             }
         ));
     }

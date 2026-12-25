@@ -276,6 +276,10 @@ fn print_state_lines(state: &DeviceState) {
         println!("{} {}", "One-Time Charge:".dimmed(), colored_status);
     }
 
+    if let Some(health) = state.battery_health {
+        println!("{} {}", "Battery Wear:".dimmed(), health);
+    }
+
     if let Some(source) = state.power_source {
         println!("{} {}", "Power Source:".dimmed(), source.to_string().cyan());
     }
