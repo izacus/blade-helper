@@ -216,6 +216,8 @@ impl DeviceController {
             firmware: self.firmware.clone(),
             features: self.features(dev),
             supported_perf_modes: dev.info.perf_modes.to_vec(),
+            exit_perf_mode_ac: dev.info.exit_perf_mode_ac,
+            exit_perf_mode_battery: dev.info.exit_perf_mode_battery,
             fan_rpm_range: self.fan_rpm_range,
             perf_mode,
             fan_mode,
@@ -312,6 +314,18 @@ impl DeviceController {
                 }
                 Request::SetOneTimeCharge { mode } => {
                     command::set_one_time_charge(dev, mode).map_err(|e| e.to_string())
+                }
+                Request::RestoreExitMode => {
+                    let on_battery = command::get_power_source(dev)
+                        .ok()
+                        .or(self.last_power_source)
+                        == Some(PowerSource::Battery);
+                    let mode = dev.info.exit_perf_mode(on_battery);
+                    info!(
+                        "Restoring descriptor exit mode {:?} (on_battery={})",
+                        mode, on_battery
+                    );
+                    command::set_perf_mode(dev, mode).map_err(|e| e.to_string())
                 }
             }
         };

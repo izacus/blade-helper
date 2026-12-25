@@ -14,6 +14,8 @@ pub struct DeviceSnapshot {
     pub firmware: Option<String>,
     pub features: Vec<String>,
     pub supported_perf_modes: Vec<PerfMode>,
+    pub exit_perf_mode_ac: PerfMode,
+    pub exit_perf_mode_battery: PerfMode,
     pub fan_rpm_range: (u16, u16),
     pub perf_mode: Option<PerfMode>,
     pub fan_mode: Option<FanMode>,
@@ -67,6 +69,8 @@ pub enum Request {
     SetOneTimeCharge { mode: OneTimeCharge },
     /// Update daemon configuration (auto power profile switching, etc.).
     UpdateConfig { config: DaemonConfig },
+    /// Restore the device descriptor's exit performance mode for the current power source.
+    RestoreExitMode,
 }
 
 /// IPC response returned by `rhelper-daemon`.
@@ -104,6 +108,7 @@ mod tests {
             Request::UpdateConfig {
                 config: DaemonConfig::default(),
             },
+            Request::RestoreExitMode,
         ];
 
         for req in requests {

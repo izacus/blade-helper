@@ -687,13 +687,8 @@ mod app {
                         },
                     );
                 } else if event.id == tray_ids.quit {
-                    // Match Razer Synapse exit behavior: BatteryBalanced on battery, Performance on AC
-                    let exit_mode = if w.get_on_battery() {
-                        PerfMode::BatteryBalanced
-                    } else {
-                        PerfMode::Performance
-                    };
-                    let _ = ipc::send_default_request(&Request::SetPerfMode { mode: exit_mode });
+                    // Restore the device descriptor's exit mode for the current power source
+                    let _ = ipc::send_default_request(&Request::RestoreExitMode);
                     let _ = slint::quit_event_loop();
                 }
             }

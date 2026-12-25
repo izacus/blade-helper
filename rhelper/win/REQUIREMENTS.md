@@ -12,7 +12,7 @@
    - **Right-click** on the tray icon opens the context menu (`Show RHelper`, quick performance mode switches, `Exit`).
 2. **Exit Behavior**:
    - Closing the popup (`×`, `Escape`, or clicking outside) **hides** the window to the tray without exiting.
-   - Choosing **Exit** from the tray menu switches the laptop EC to **Performance** mode (`0x02`) when plugged in or **Battery Balanced** (`0x06`) when on battery (matching Razer Synapse's exit behavior), and terminates `rhelper-win`.
+   - Choosing **Exit** from the tray menu asks `rhelper-daemon` (`RestoreExitMode`) to switch the laptop EC to the device `Descriptor`'s configured exit mode for the current power source (e.g., **Performance** on AC / **Battery Balanced** on battery for Blade 14 2025, matching Razer Synapse), and terminates `rhelper-win`.
 3. **Single-Instance Enforcement**:
    - Only one instance of `rhelper-win` may run per user session (enforced via a Win32 named mutex `Local\RHelperWinSingleInstance`).
    - Launching `rhelper-win.exe` while an instance is already running signals the existing instance (`Local\RHelperWinShowEvent`) to show and focus its popup, then exits immediately without creating duplicate tray icons or windows.
