@@ -9,7 +9,7 @@ keywords = ["razer", "blade", "laptop", "cli"]
 categories = ["command-line-utilities", "hardware-support"]
 
 [dependencies]
-librazer = { path = "../librazer", version = "0.9.0" }
+librazer = { path = "../librazer", version = "0.9.0", features = ["clap"] }
 clap = { version = "4.6", features = ["derive", "cargo"] }
 thiserror = "2.0"
 log = "0.4"

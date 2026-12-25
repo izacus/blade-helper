@@ -1,7 +1,5 @@
 use crate::error::RazerError;
-use clap::ValueEnum;
 use serde::{Deserialize, Serialize};
-use strum_macros::{EnumIter, EnumString};
 
 /// Generates TryFrom<u8> implementation for enums with explicit discriminants.
 macro_rules! impl_try_from_u8 {
@@ -51,7 +49,8 @@ impl ThermalZone {
     pub const ALL: [ThermalZone; 2] = [ThermalZone::Zone1, ThermalZone::Zone2];
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, EnumIter, ValueEnum)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "clap", derive(clap::ValueEnum))]
 pub enum PerfMode {
     Balanced = 0,
     Performance = 2,
@@ -68,19 +67,22 @@ impl PerfMode {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, EnumIter, ValueEnum)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "clap", derive(clap::ValueEnum))]
 pub enum MaxFanSpeedMode {
     Enable = 2,
     Disable = 0,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, EnumIter, ValueEnum)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "clap", derive(clap::ValueEnum))]
 pub enum FanMode {
     Auto = 0,
     Manual = 1,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, EnumIter, ValueEnum)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "clap", derive(clap::ValueEnum))]
 pub enum CpuBoost {
     Low = 0,
     Medium = 1,
@@ -89,29 +91,31 @@ pub enum CpuBoost {
     Overclock = 4,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, EnumIter, ValueEnum)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "clap", derive(clap::ValueEnum))]
 pub enum GpuBoost {
     Low = 0,
     Medium = 1,
     High = 2,
 }
 
-#[derive(
-    Clone, Copy, Debug, PartialEq, Serialize, Deserialize, EnumIter, EnumString, ValueEnum,
-)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "clap", derive(clap::ValueEnum))]
 pub enum LogoMode {
     Off,
     Breathing,
     Static,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, EnumString, ValueEnum)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "clap", derive(clap::ValueEnum))]
 pub enum LightsAlwaysOn {
     Enable = 0x03,
     Disable = 0x00,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, ValueEnum)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "clap", derive(clap::ValueEnum))]
 pub enum BatteryCare {
     Disable = 0x50,
     Enable = 0xd0,
@@ -184,14 +188,16 @@ impl TryFrom<u8> for BatteryChargeLimit {
 }
 
 /// One-time full charge override (temporarily charges to 100% while battery care is active).
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, EnumIter, ValueEnum)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "clap", derive(clap::ValueEnum))]
 pub enum OneTimeCharge {
     Disable = 0x00,
     Enable = 0x04,
 }
 
 /// Primary behavior of the top function/multimedia key row (`0x0206`/`0x0286`).
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, EnumIter, ValueEnum)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "clap", derive(clap::ValueEnum))]
 pub enum FnKeyMode {
     /// F1–F12 are primary; hold Fn for media/brightness controls
     Function = 0x00,

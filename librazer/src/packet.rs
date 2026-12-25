@@ -1,6 +1,8 @@
 use crate::error::{RazerError, Result};
-use serde::{Deserialize, Serialize};
-use serde_big_array::BigArray;
+use std::sync::atomic::{AtomicU8, Ordering};
+
+/// Monotonic transaction ID counter for USB HID packets.
+static NEXT_PACKET_ID: AtomicU8 = AtomicU8::new(1);
 
 /// USB HID feature report packet for Razer device communication.
 ///
@@ -16,7 +18,7 @@ use serde_big_array::BigArray;
 ///
 /// See `data/README.md` for reverse engineering details.
 #[repr(C)]
-#[derive(Serialize, Deserialize, Debug)]
+#[derive(Debug)]
 pub struct Packet {
     status: u8,
     id: u8,
@@ -25,7 +27,6 @@ pub struct Packet {
     data_size: u8,
     command_class: u8,
     command_id: u8,
-    #[serde(with = "BigArray")]
     args: [u8; 80],
     crc: u8,
     reserved: u8,
@@ -58,7 +59,7 @@ impl Packet {
 
         let mut packet = Packet {
             status: CommandStatus::New as u8,
-            id: rand::random(),
+            id: NEXT_PACKET_ID.fetch_add(1, Ordering::Relaxed),
             remaining_packets: 0x0000,
             protocol_type: 0x00,
             data_size: args.len() as u8,
@@ -140,8 +141,18 @@ impl Packet {
 
 impl From<&Packet> for Vec<u8> {
     fn from(packet: &Packet) -> Vec<u8> {
-        bincode::serde::encode_to_vec(packet, bincode::config::legacy())
-            .expect("Packet serialization failed - this is a bug")
+        let mut buf = Vec::with_capacity(90);
+        buf.push(packet.status);
+        buf.push(packet.id);
+        buf.extend_from_slice(&packet.remaining_packets.to_le_bytes());
+        buf.push(packet.protocol_type);
+        buf.push(packet.data_size);
+        buf.push(packet.command_class);
+        buf.push(packet.command_id);
+        buf.extend_from_slice(&packet.args);
+        buf.push(packet.crc);
+        buf.push(packet.reserved);
+        buf
     }
 }
 
@@ -156,9 +167,20 @@ impl TryFrom<&[u8]> for Packet {
             });
         }
 
-        bincode::serde::decode_from_slice::<Packet, _>(data, bincode::config::legacy())
-            .map(|(pkt, _)| pkt)
-            .map_err(|e| RazerError::Other(format!("Deserialization failed: {}", e)))
+        let mut args = [0u8; 80];
+        args.copy_from_slice(&data[8..88]);
+        Ok(Packet {
+            status: data[0],
+            id: data[1],
+            remaining_packets: u16::from_le_bytes([data[2], data[3]]),
+            protocol_type: data[4],
+            data_size: data[5],
+            command_class: data[6],
+            command_id: data[7],
+            args,
+            crc: data[88],
+            reserved: data[89],
+        })
     }
 }
 
