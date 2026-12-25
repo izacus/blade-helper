@@ -59,7 +59,7 @@ fn test_blade14_2025_shows_all_sections_and_modes() {
 fn test_blade14_2023_hides_unsupported_sections_and_modes() {
     let desc = SUPPORTED
         .iter()
-        .find(|d| d.model_number_prefix == "RZ09-0482X")
+        .find(|d| d.model_number_prefix == "RZ09-0482")
         .unwrap();
     let caps = UiCapabilities::from_snapshot(&snapshot_from_descriptor(desc));
 

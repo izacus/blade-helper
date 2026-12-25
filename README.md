@@ -12,9 +12,13 @@ A cross-platform Rust toolkit and Synapse replacement for Razer Blade laptops, b
 
 | Model | Model Number | Features |
 |-------|--------------|----------|
-| Razer Blade 14" (2023) Mercury | RZ09-0482X | Performance, Fan, Keyboard, Battery Care, Lights Always On |
-| Razer Blade 16" (2023) Black | RZ09-0483T | Performance, Fan, Keyboard, Logo, Battery Care, Lights Always On |
+| Razer Blade 14" (2022) | RZ09-0427 | Performance, Fan, Keyboard, Logo, Battery Care, Lights Always On |
+| Razer Blade 15" (2022) | RZ09-0421 | Performance, Fan, Keyboard, Logo, Battery Care, Lights Always On |
+| Razer Blade 17" (2022) | RZ09-0423 | Performance, Fan, Keyboard, Logo, Battery Care, Lights Always On |
+| Razer Blade 14" (2023) | RZ09-0482 | Performance, Fan, Keyboard, Battery Care, Lights Always On |
+| Razer Blade 16" (2023) | RZ09-0483 | Performance, Fan, Keyboard, Logo, Battery Care, Lights Always On |
 | Razer Blade 14" (2025) | RZ09-0530 | Performance, Fan, Keyboard, Keyboard RGB, Fn Key Row, Logo, Battery Care, Charger |
+| Razer Blade 16" (2025) | RZ09-0528 | Performance, Fan, Keyboard, Logo, Battery Care |
 
 Don't see your laptop? See [Adding Support for Your Laptop](#adding-support-for-your-laptop).
 
@@ -159,6 +163,7 @@ Read about the USB HID protocol and reverse engineering process in [data/README.
 ## Acknowledgments
 
 - [stvnksslr/razer-laptop-tools](https://github.com/stvnksslr/razer-laptop-tools) — the upstream project this repository is forked from
+- [Fatalution/r-helper](https://github.com/Fatalution/r-helper) & [CPUnity/CPUnity-R-Helper](https://github.com/CPUnity/CPUnity-R-Helper) — additional Razer Blade device descriptors
 - [tdakhran](https://github.com/tdakhran) who created the first version of the tool
 - [razer-ctl](https://github.com/tdakhran/razer-ctl) the original project that did the reverse engineering
 - [openrazer](https://github.com/openrazer) for [Reverse-Engineering-USB-Protocol](https://github.com/openrazer/openrazer/wiki/Reverse-Engineering-USB-Protocol)
