@@ -8,6 +8,14 @@ A cross-platform Rust toolkit and Synapse replacement for Razer Blade laptops, b
 - **BHelper** (`bhelper`) — cross-platform CLI (Windows & Linux) for managing Razer BIOS/EC settings and probing new laptops (`probe-device`)
 - **`librazer`** — cross-platform Rust library for Razer laptop USB HID EC control
 
+## Supported Operating Systems
+
+| Component | Windows 10 / 11 (x64) | Linux (x86_64) |
+|-----------|:---------------------:|:--------------:|
+| **BladeHelper** (Tray UI & Service) | Supported (MSI installer & portable) | Not yet supported |
+| **BHelper** (`bhelper` CLI) | Supported | Supported (requires udev rules) |
+| **`librazer`** (Rust library) | Supported | Supported |
+
 ## Supported Laptops
 
 | Model | Model Number | Features |
