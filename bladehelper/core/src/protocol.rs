@@ -69,8 +69,10 @@ pub enum Request {
     SetOneTimeCharge { mode: OneTimeCharge },
     /// Update daemon configuration (auto power profile switching, etc.).
     UpdateConfig { config: DaemonConfig },
-    /// Restore the device descriptor's exit performance mode for the current power source.
+    /// Restore the device descriptor's exit performance mode and pause daemon control until UI restarts.
     RestoreExitMode,
+    /// Re-enable daemon control after a previous `RestoreExitMode` backoff and reconcile EC state.
+    ResumeControl,
 }
 
 /// IPC response returned by `bladehelper-daemon`.

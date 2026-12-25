@@ -2,7 +2,7 @@ use bladehelper_core::DaemonConfig;
 use bladehelper_daemon::controller::{
     effective_lid_logo_mode, lid_logo_action_for_resume, lid_logo_action_for_transition,
     needs_normal_device_mode_reset, should_defer_lid_logo_change, target_mode_for_resume,
-    target_mode_for_transition,
+    target_mode_for_transition, DeviceController,
 };
 use librazer::types::{LightsAlwaysOn, LogoMode, PerfMode, PowerSource};
 
@@ -230,4 +230,22 @@ fn test_effective_lid_logo_mode_and_deferred_change_on_battery() {
         ),
         Some(LogoMode::Off)
     );
+}
+
+#[test]
+fn test_controller_pause_and_resume_lifecycle() {
+    let mut ctrl = DeviceController::new_unconnected(DaemonConfig::default());
+    assert!(!ctrl.is_paused());
+
+    // Backing off on UI exit puts daemon into inert paused state
+    ctrl.enter_paused_mode();
+    assert!(ctrl.is_paused());
+
+    // Duplicate restore_exit_mode while already paused is a clean no-op
+    assert!(ctrl.restore_exit_mode().is_ok());
+
+    // Resuming transitions back to active once
+    assert!(ctrl.resume_from_paused());
+    assert!(!ctrl.is_paused());
+    assert!(!ctrl.resume_from_paused());
 }

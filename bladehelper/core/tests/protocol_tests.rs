@@ -24,6 +24,7 @@ fn test_request_roundtrip() {
             config: DaemonConfig::default(),
         },
         Request::RestoreExitMode,
+        Request::ResumeControl,
     ];
 
     for req in requests {

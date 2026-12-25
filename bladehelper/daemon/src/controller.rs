@@ -153,6 +153,7 @@ pub struct DeviceController {
     firmware: Option<String>,
     fan_rpm_range: (u16, u16),
     last_power_source: Option<PowerSource>,
+    paused: bool,
     pub config: DaemonConfig,
 }
 
@@ -165,11 +166,47 @@ impl DeviceController {
             firmware: None,
             fan_rpm_range: (2000, 5000),
             last_power_source: None,
+            paused: false,
             config,
         };
         ctrl.try_connect();
         ctrl.reconcile_state("startup");
         ctrl
+    }
+
+    /// Creates a controller without probing hardware (for unit testing state transitions).
+    pub fn new_unconnected(config: DaemonConfig) -> Self {
+        Self {
+            device: None,
+            model_override: None,
+            probed_features: None,
+            firmware: None,
+            fan_rpm_range: (2000, 5000),
+            last_power_source: None,
+            paused: false,
+            config,
+        }
+    }
+
+    /// Returns `true` when the daemon has backed off into inert standby mode (after UI Exit).
+    pub fn is_paused(&self) -> bool {
+        self.paused
+    }
+
+    /// Marks the controller as paused/inert and releases any open USB HID device handle.
+    pub fn enter_paused_mode(&mut self) {
+        self.paused = true;
+        self.device = None;
+    }
+
+    /// Re-enables daemon control if it was paused. Returns `true` if transitioning from paused to active.
+    pub fn resume_from_paused(&mut self) -> bool {
+        if self.paused {
+            self.paused = false;
+            true
+        } else {
+            false
+        }
     }
 
     fn try_connect(&mut self) -> bool {
@@ -234,6 +271,10 @@ impl DeviceController {
 
     /// Polls power source (`0x078c`) and switches performance mode / lid logo on AC ↔ Battery transitions.
     pub fn poll_power_source(&mut self) {
+        if self.paused {
+            debug!("Ignoring power-source event while daemon is paused/inert");
+            return;
+        }
         if !self.try_connect() {
             return;
         }
@@ -390,6 +431,10 @@ impl DeviceController {
     /// Reconnects to the USB HID device and restores configured EC states (performance mode
     /// and lid logo) after waking from sleep, Modern Standby, or hibernate.
     pub fn handle_system_resume(&mut self) {
+        if self.paused {
+            debug!("Ignoring system resume while daemon is paused/inert");
+            return;
+        }
         info!("System resumed from sleep/hibernate; reconnecting and restoring EC state");
         // Drop potentially stale USB HID handle across sleep/hibernate
         self.device = None;
@@ -400,6 +445,10 @@ impl DeviceController {
     /// power source (matching Razer Synapse exit behavior, used on both tray Exit and
     /// graceful daemon/service shutdown).
     pub fn restore_exit_mode(&mut self) -> Result<(), String> {
+        if self.paused {
+            debug!("Daemon already paused/inert; skipping duplicate exit mode restore");
+            return Ok(());
+        }
         if !self.try_connect() {
             return Err("No Razer laptop detected".to_string());
         }
@@ -518,6 +567,29 @@ impl DeviceController {
             return Response::Pong;
         }
 
+        if matches!(request, Request::RestoreExitMode) {
+            let res = self.restore_exit_mode();
+            self.enter_paused_mode();
+            info!("BladeHelper UI exited; daemon backed off into inert mode until UI restarts");
+            return match res {
+                Ok(()) => Response::Pong,
+                Err(message) => Response::Error { message },
+            };
+        }
+
+        if matches!(request, Request::ResumeControl) {
+            if self.resume_from_paused() {
+                info!("BladeHelper UI started; re-enabling daemon control");
+                self.reconcile_state("ui resume");
+            }
+            return match self.read_snapshot() {
+                Ok(snapshot) => Response::Status {
+                    snapshot: Box::new(snapshot),
+                },
+                Err(message) => Response::Error { message },
+            };
+        }
+
         if let Request::UpdateConfig { mut config } = request {
             let was_disable_lid = self.config.disable_lid_logo_on_battery;
             // Preserve daemon-managed saved_lid_logo_mode unless explicitly cleared below
@@ -615,7 +687,10 @@ impl DeviceController {
         let apply_result: Result<(), String> = {
             let dev = self.device.as_ref().unwrap();
             match &request {
-                Request::Ping | Request::UpdateConfig { .. } => Ok(()),
+                Request::Ping
+                | Request::UpdateConfig { .. }
+                | Request::RestoreExitMode
+                | Request::ResumeControl => Ok(()),
                 Request::GetStatus => Ok(()),
                 Request::SetPerfMode { mode } => {
                     command::set_perf_mode(dev, *mode).map_err(|e| e.to_string())
@@ -665,18 +740,6 @@ impl DeviceController {
                 }
                 Request::SetOneTimeCharge { mode } => {
                     command::set_one_time_charge(dev, *mode).map_err(|e| e.to_string())
-                }
-                Request::RestoreExitMode => {
-                    let on_battery = command::get_power_source(dev)
-                        .ok()
-                        .or(self.last_power_source)
-                        == Some(PowerSource::Battery);
-                    let mode = dev.info.exit_perf_mode(on_battery);
-                    info!(
-                        "Restoring descriptor exit mode {:?} (on_battery={})",
-                        mode, on_battery
-                    );
-                    command::set_perf_mode(dev, mode).map_err(|e| e.to_string())
                 }
             }
         };

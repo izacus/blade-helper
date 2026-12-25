@@ -755,7 +755,7 @@ mod app {
             let weak = ui.as_weak();
             ui.on_refresh_clicked(move || {
                 if let Some(w) = weak.upgrade() {
-                    send_and_update(&w, Request::GetStatus);
+                    send_and_update(&w, Request::ResumeControl);
                 }
             });
         }
@@ -1027,8 +1027,8 @@ mod app {
             });
         }
 
-        // Initial state fetch
-        send_and_update(&ui, Request::GetStatus);
+        // Re-enable daemon control if it was paused on a previous UI Exit, and fetch initial state
+        send_and_update(&ui, Request::ResumeControl);
         apply_display_state(&ui);
 
         // Timers run ONLY while popup is visible (zero CPU wakeups when hidden in tray!)
