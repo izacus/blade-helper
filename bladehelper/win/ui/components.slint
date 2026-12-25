@@ -256,6 +256,10 @@ export component BatteryLimitSlider inherits Rectangle {
     in-out property <int> charge-limit: 80;
     in property <int> battery-charge-pct: 0;
     in property <bool> enabled: true;
+    in property <int> cancel-seq: 0;
+    changed cancel-seq => {
+        root.dragging = false;
+    }
     callback committed(bool, int);
 
     property <bool> dragging: false;

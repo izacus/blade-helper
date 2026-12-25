@@ -466,7 +466,7 @@ mod app {
         }
     }
 
-    slint::include_modules!();
+    use bladehelper_win::ui::*;
 
     fn perf_mode_to_index(mode: PerfMode) -> i32 {
         match mode {
@@ -860,6 +860,9 @@ mod app {
                 at.stop();
 
                 let Some(w) = ui_weak.upgrade() else { return };
+                // Cancel any active slider drag before synthetic pointer release so hiding
+                // mid-drag never accidentally commits a bogus value
+                w.set_drag_cancel_seq(w.get_drag_cancel_seq().wrapping_add(1));
                 // Ensure no TouchArea/slider retains a stale mouse grab across hide/show
                 w.window()
                     .dispatch_event(slint::platform::WindowEvent::PointerReleased {

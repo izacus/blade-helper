@@ -65,6 +65,7 @@ export component MainWindow inherits Window {
     in-out property <bool> battery-care-enabled: false;
     in-out property <int> battery-charge-limit: 80;
     in-out property <bool> one-time-charge: false;
+    in-out property <int> drag-cancel-seq: 0;
     in property <string> battery-power-text: "";
     in property <int> battery-charge-pct: 0;
 
@@ -684,6 +685,7 @@ export component MainWindow inherits Window {
                                 charge-limit <=> root.battery-charge-limit;
                                 battery-charge-pct: root.battery-charge-pct;
                                 enabled: root.connected;
+                                cancel-seq: root.drag-cancel-seq;
                                 committed(enabled, limit) => {
                                     root.battery-care-changed(enabled, limit);
                                 }
