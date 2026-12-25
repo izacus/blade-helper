@@ -484,12 +484,13 @@ export component MainWindow inherits Window {
                         spacing: 8px;
                         alignment: start;
 
-                        Rectangle {
-                            width: 8px;
-                            height: 8px;
-                            y: 5px;
-                            border-radius: 4px;
-                            background: root.connected ? Theme.accent-green : Theme.accent-red;
+                        Image {
+                            source: @image-url("../assets/tray-icon.png");
+                            width: 24px;
+                            height: 24px;
+                            y: 3px;
+                            image-fit: contain;
+                            opacity: root.connected ? 1.0 : 0.45;
                         }
 
                         VerticalLayout {
