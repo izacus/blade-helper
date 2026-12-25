@@ -214,7 +214,7 @@ impl DeviceController {
             return true;
         }
         match Device::detect() {
-            Ok(dev) => {
+            Ok(mut dev) => {
                 info!(
                     "Connected to {} (PID 0x{:04x})",
                     dev.info.name, dev.info.pid
@@ -225,6 +225,7 @@ impl DeviceController {
                 self.fan_rpm_range = command::get_fan_rpm_limits(&dev)
                     .map(|l| (l.min_rpm, l.max_rpm))
                     .unwrap_or(dev.info.fan_rpm_range);
+                dev.info.fan_rpm_range = self.fan_rpm_range;
                 self.model_override = None;
                 self.probed_features = None;
                 self.device = Some(dev);
@@ -306,9 +307,10 @@ impl DeviceController {
                     "Failed to auto-switch perf mode to {:?}: {}",
                     target_mode, e
                 );
-                if current == PowerSource::UsbC && target_mode != PerfMode::Balanced {
-                    info!("Falling back to Balanced mode on USB-C power");
-                    let _ = command::set_perf_mode(dev, PerfMode::Balanced);
+                let fallback = dev.info.exit_perf_mode(current == PowerSource::Battery);
+                if target_mode != fallback {
+                    info!("Falling back to {:?} on {:?} power", fallback, current);
+                    let _ = command::set_perf_mode(dev, fallback);
                 }
             }
         }
@@ -321,6 +323,7 @@ impl DeviceController {
                 current_logo,
                 &self.config,
             ) {
+                let mut ec_ok = true;
                 if let Some(mode) = action.set_mode {
                     info!(
                         "Power source changed ({:?} -> {:?}), setting lid logo to {:?}",
@@ -328,9 +331,12 @@ impl DeviceController {
                     );
                     if let Err(e) = command::set_logo_mode(dev, mode) {
                         warn!("Failed to update lid logo to {:?}: {}", mode, e);
+                        ec_ok = false;
                     }
                 }
-                if self.config.saved_lid_logo_mode != action.next_saved_mode {
+                if (ec_ok || action.next_saved_mode.is_some())
+                    && self.config.saved_lid_logo_mode != action.next_saved_mode
+                {
                     self.config.saved_lid_logo_mode = action.next_saved_mode;
                     if let Err(e) = self.config.save() {
                         warn!("Failed to persist saved lid logo mode: {}", e);
@@ -364,6 +370,13 @@ impl DeviceController {
     /// Reconciles all daemon-managed EC states (Normal device mode, performance mode for
     /// the current power source, and lid logo state) on startup or after waking from sleep/hibernate.
     pub fn reconcile_state(&mut self, reason: &str) {
+        if self.paused {
+            debug!(
+                "Skipping {} state reconciliation while daemon is paused/inert",
+                reason
+            );
+            return;
+        }
         if !self.try_connect() {
             debug!(
                 "Skipping {} state reconciliation: no Razer device connected",
@@ -395,9 +408,10 @@ impl DeviceController {
                     "Failed to reconcile perf mode {:?} on {}: {}",
                     target_mode, reason, e
                 );
-                if current == PowerSource::UsbC && target_mode != PerfMode::Balanced {
-                    info!("Falling back to Balanced mode on USB-C power");
-                    let _ = command::set_perf_mode(dev, PerfMode::Balanced);
+                let fallback = dev.info.exit_perf_mode(current == PowerSource::Battery);
+                if target_mode != fallback {
+                    info!("Falling back to {:?} on {}", fallback, reason);
+                    let _ = command::set_perf_mode(dev, fallback);
                 }
             }
         }
@@ -405,6 +419,7 @@ impl DeviceController {
         if self.supports(dev, "lid-logo") {
             let current_logo = command::get_logo_mode(dev).ok();
             if let Some(action) = lid_logo_action_for_resume(current, current_logo, &self.config) {
+                let mut ec_ok = true;
                 if let Some(mode) = action.set_mode {
                     info!(
                         "Reconciling lid logo {:?} on {} (power_source={:?})",
@@ -415,9 +430,12 @@ impl DeviceController {
                             "Failed to reconcile lid logo {:?} on {}: {}",
                             mode, reason, e
                         );
+                        ec_ok = false;
                     }
                 }
-                if self.config.saved_lid_logo_mode != action.next_saved_mode {
+                if (ec_ok || action.next_saved_mode.is_some())
+                    && self.config.saved_lid_logo_mode != action.next_saved_mode
+                {
                     self.config.saved_lid_logo_mode = action.next_saved_mode;
                     if let Err(e) = self.config.save() {
                         warn!("Failed to persist saved lid logo mode on {}: {}", reason, e);
@@ -590,6 +608,12 @@ impl DeviceController {
             };
         }
 
+        if self.paused {
+            return Response::Error {
+                message: "Daemon is paused; start BladeHelper UI to re-enable control".to_string(),
+            };
+        }
+
         if let Request::UpdateConfig { mut config } = request {
             let was_disable_lid = self.config.disable_lid_logo_on_battery;
             // Preserve daemon-managed saved_lid_logo_mode unless explicitly cleared below
@@ -630,6 +654,9 @@ impl DeviceController {
                         }
                     }
                 }
+            } else if was_disable_lid && !self.config.disable_lid_logo_on_battery {
+                // Disconnected when unchecked: clear stale saved preference
+                self.config.saved_lid_logo_mode = None;
             }
 
             match self.config.save() {

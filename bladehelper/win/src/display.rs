@@ -89,32 +89,41 @@ mod win {
 
     fn query_active_config(
     ) -> Result<(Vec<DISPLAYCONFIG_PATH_INFO>, Vec<DISPLAYCONFIG_MODE_INFO>), String> {
+        const ERROR_INSUFFICIENT_BUFFER: u32 = 122;
         let flags = QDC_ONLY_ACTIVE_PATHS | QDC_VIRTUAL_REFRESH_RATE_AWARE;
-        let mut path_count: u32 = 0;
-        let mut mode_count: u32 = 0;
-        let status =
-            unsafe { GetDisplayConfigBufferSizes(flags, &mut path_count, &mut mode_count) };
-        if status != ERROR_SUCCESS {
-            return Err(format!("GetDisplayConfigBufferSizes failed ({})", status));
+        for _ in 0..3 {
+            let mut path_count: u32 = 0;
+            let mut mode_count: u32 = 0;
+            let status =
+                unsafe { GetDisplayConfigBufferSizes(flags, &mut path_count, &mut mode_count) };
+            if status != ERROR_SUCCESS {
+                return Err(format!("GetDisplayConfigBufferSizes failed ({})", status));
+            }
+            let mut paths =
+                vec![unsafe { zeroed::<DISPLAYCONFIG_PATH_INFO>() }; path_count as usize];
+            let mut modes =
+                vec![unsafe { zeroed::<DISPLAYCONFIG_MODE_INFO>() }; mode_count as usize];
+            let status = unsafe {
+                QueryDisplayConfig(
+                    flags,
+                    &mut path_count,
+                    paths.as_mut_ptr(),
+                    &mut mode_count,
+                    modes.as_mut_ptr(),
+                    ptr::null_mut(),
+                )
+            };
+            if status == ERROR_INSUFFICIENT_BUFFER {
+                continue;
+            }
+            if status != ERROR_SUCCESS {
+                return Err(format!("QueryDisplayConfig failed ({})", status));
+            }
+            paths.truncate(path_count as usize);
+            modes.truncate(mode_count as usize);
+            return Ok((paths, modes));
         }
-        let mut paths = vec![unsafe { zeroed::<DISPLAYCONFIG_PATH_INFO>() }; path_count as usize];
-        let mut modes = vec![unsafe { zeroed::<DISPLAYCONFIG_MODE_INFO>() }; mode_count as usize];
-        let status = unsafe {
-            QueryDisplayConfig(
-                flags,
-                &mut path_count,
-                paths.as_mut_ptr(),
-                &mut mode_count,
-                modes.as_mut_ptr(),
-                ptr::null_mut(),
-            )
-        };
-        if status != ERROR_SUCCESS {
-            return Err(format!("QueryDisplayConfig failed ({})", status));
-        }
-        paths.truncate(path_count as usize);
-        modes.truncate(mode_count as usize);
-        Ok((paths, modes))
+        Err("QueryDisplayConfig failed: display topology kept changing".to_string())
     }
 
     fn source_gdi_device_name(path: &DISPLAYCONFIG_PATH_INFO) -> Option<Vec<u16>> {
@@ -145,18 +154,21 @@ mod win {
     }
 
     /// Dry-runs `SetDisplayConfig(SDC_VALIDATE)` with `DISPLAYCONFIG_PATH_BOOST_REFRESH_RATE`
-    /// to check whether the internal panel + WDDM driver support Dynamic Refresh Rate without
-    /// altering the active display configuration.
+    /// at `min_hz` to check whether the internal panel + WDDM driver support Dynamic Refresh Rate
+    /// without altering the active display configuration.
     fn probe_drr_supported(
         paths: &[DISPLAYCONFIG_PATH_INFO],
         modes: &[DISPLAYCONFIG_MODE_INFO],
         idx: usize,
+        min_hz: u32,
     ) -> bool {
         if (paths[idx].flags & DISPLAYCONFIG_PATH_BOOST_REFRESH_RATE) != 0 {
             return true;
         }
         let mut test_paths = paths.to_vec();
         test_paths[idx].flags |= DISPLAYCONFIG_PATH_BOOST_REFRESH_RATE;
+        test_paths[idx].targetInfo.refreshRate.Numerator = min_hz;
+        test_paths[idx].targetInfo.refreshRate.Denominator = 1;
         let flags = SDC_VALIDATE
             | SDC_USE_SUPPLIED_DISPLAY_CONFIG
             | SDC_ALLOW_CHANGES
@@ -226,7 +238,7 @@ mod win {
                 *cache = None;
                 return InternalDisplayState::default();
             };
-            let drr_supported = probe_drr_supported(&paths, &modes, idx);
+            let drr_supported = probe_drr_supported(&paths, &modes, idx, min_hz);
             *cache = Some(CachedDisplayCaps {
                 device_name,
                 width: current.dmPelsWidth,
@@ -238,13 +250,18 @@ mod win {
             });
         }
 
+        if drr_enabled {
+            if let Some(c) = cache.as_mut() {
+                c.drr_supported = true;
+            }
+        }
         let caps = cache.as_ref().unwrap();
         InternalDisplayState {
             available: true,
             min_hz: caps.min_hz,
             max_hz: caps.max_hz,
             current_hz: current.dmDisplayFrequency,
-            drr_supported: caps.drr_supported,
+            drr_supported: caps.drr_supported || drr_enabled,
             drr_enabled,
         }
     }

@@ -12,7 +12,7 @@ pub struct BatteryTelemetry {
 
 /// Computes battery charge percentage (`0..=100`) from ACPI remaining and max capacity.
 pub fn compute_battery_percent(remaining_capacity: u32, max_capacity: u32) -> Option<u8> {
-    if max_capacity == 0 {
+    if max_capacity == 0 || max_capacity == u32::MAX || remaining_capacity == u32::MAX {
         return None;
     }
     let pct = ((remaining_capacity as f64 / max_capacity as f64) * 100.0)

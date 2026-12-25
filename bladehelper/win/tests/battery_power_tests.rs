@@ -20,6 +20,8 @@ fn test_format_battery_power_charging_and_discharging() {
 #[test]
 fn test_compute_battery_percent() {
     assert_eq!(compute_battery_percent(0, 0), None);
+    assert_eq!(compute_battery_percent(u32::MAX, 100), None);
+    assert_eq!(compute_battery_percent(50, u32::MAX), None);
     assert_eq!(compute_battery_percent(0, 72000), Some(0));
     assert_eq!(compute_battery_percent(36000, 72000), Some(50));
     assert_eq!(compute_battery_percent(57600, 72000), Some(80));

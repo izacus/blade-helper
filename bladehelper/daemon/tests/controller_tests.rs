@@ -241,6 +241,12 @@ fn test_controller_pause_and_resume_lifecycle() {
     ctrl.enter_paused_mode();
     assert!(ctrl.is_paused());
 
+    // Non-lifecycle requests must be rejected while paused (never re-opening USB HID)
+    assert!(matches!(
+        ctrl.handle_request(bladehelper_core::Request::GetStatus),
+        bladehelper_core::Response::Error { .. }
+    ));
+
     // Duplicate restore_exit_mode while already paused is a clean no-op
     assert!(ctrl.restore_exit_mode().is_ok());
 

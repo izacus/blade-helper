@@ -1,8 +1,17 @@
 use crate::error::{RazerError, Result};
 use std::sync::atomic::{AtomicU8, Ordering};
 
-/// Monotonic transaction ID counter for USB HID packets.
+/// Monotonic non-zero transaction ID counter for USB HID packets (`1..=255`, skipping reserved `0x00`).
 static NEXT_PACKET_ID: AtomicU8 = AtomicU8::new(1);
+
+fn next_packet_id() -> u8 {
+    loop {
+        let id = NEXT_PACKET_ID.fetch_add(1, Ordering::Relaxed);
+        if id != 0 {
+            return id;
+        }
+    }
+}
 
 /// USB HID feature report packet for Razer device communication.
 ///
@@ -59,7 +68,7 @@ impl Packet {
 
         let mut packet = Packet {
             status: CommandStatus::New as u8,
-            id: NEXT_PACKET_ID.fetch_add(1, Ordering::Relaxed),
+            id: next_packet_id(),
             remaining_packets: 0x0000,
             protocol_type: 0x00,
             data_size: args.len() as u8,
@@ -91,9 +100,9 @@ impl Packet {
         crc
     }
 
-    /// Returns the valid argument bytes (up to data_size).
+    /// Returns the valid argument bytes (up to data_size, clamped to 80 bytes).
     pub fn get_args(&self) -> &[u8] {
-        &self.args[..self.data_size as usize]
+        &self.args[..(self.data_size as usize).min(self.args.len())]
     }
 
     /// Validates that this response packet matches the original report.
@@ -167,6 +176,13 @@ impl TryFrom<&[u8]> for Packet {
             });
         }
 
+        let data_size = data[5];
+        if data_size as usize > 80 {
+            return Err(RazerError::InvalidDataSize {
+                expected: 80,
+                actual: data_size as usize,
+            });
+        }
         let mut args = [0u8; 80];
         args.copy_from_slice(&data[8..88]);
         Ok(Packet {
@@ -174,7 +190,7 @@ impl TryFrom<&[u8]> for Packet {
             id: data[1],
             remaining_packets: u16::from_le_bytes([data[2], data[3]]),
             protocol_type: data[4],
-            data_size: data[5],
+            data_size,
             command_class: data[6],
             command_id: data[7],
             args,
@@ -220,6 +236,16 @@ mod tests {
         assert_eq!(restored.command_id, original.command_id);
         assert_eq!(restored.data_size, original.data_size);
         assert_eq!(restored.get_args(), original.get_args());
+
+        // Corrupted data_size > 80 must fail cleanly instead of panicking in get_args()
+        let mut bad = bytes.clone();
+        bad[5] = 0xff;
+        assert!(Packet::try_from(bad.as_slice()).is_err());
+
+        // Transaction IDs must never be 0x00 across a full 256-packet wraparound
+        for _ in 0..260 {
+            assert_ne!(next_packet_id(), 0);
+        }
     }
 
     #[test]
