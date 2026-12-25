@@ -280,20 +280,6 @@ mod app {
         ));
         ui.set_on_battery(snap.power_source == Some(PowerSource::Battery));
 
-        let (cpu_fan, gpu_fan) = match &snap.fan_rpm_actual {
-            Some(rpms) if rpms.len() >= 2 => (
-                format!("CPU Fan: {} RPM", rpms[0]),
-                format!("GPU Fan: {} RPM", rpms[1]),
-            ),
-            Some(rpms) if rpms.len() == 1 => (
-                format!("Fan: {} RPM", rpms[0]),
-                String::new(),
-            ),
-            _ => ("CPU Fan: --".to_string(), "GPU Fan: --".to_string()),
-        };
-        ui.set_cpu_fan_text(SharedString::from(cpu_fan));
-        ui.set_gpu_fan_text(SharedString::from(gpu_fan));
-
         ui.set_has_kbd_backlight(snap.features.iter().any(|f| f == "kbd-backlight"));
         ui.set_has_fn_key_row(snap.features.iter().any(|f| f == "fn-key-row"));
         ui.set_has_lid_logo(snap.features.iter().any(|f| f == "lid-logo"));

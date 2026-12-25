@@ -28,7 +28,7 @@
 1. **G-Helper-Inspired Card & Icon Layout**:
    - Elevated rounded section cards with inline monochrome vector SVG icons (`Path`) in section headers and mode tiles.
    - Active mode tiles are highlighted with a 2px semantic accent border, colored icon, and subtle tinted fill (green for Silent / Battery Saver, blue for Balanced / Battery Balanced, red for Performance, amber for Custom).
-   - Live telemetry (CPU Fan RPM, GPU Fan RPM, power source, slider percentages/RPM) updates smoothly without layout jitter.
+   - Live telemetry (power source, slider percentages/RPM) updates smoothly without layout jitter.
 2. **Automatic Windows Light / Dark Mode**:
    - Follows the Windows system theme (`Palette.color-scheme == ColorScheme.dark`) automatically in real time — never hardcoded to dark mode.
 
@@ -43,8 +43,8 @@
 ## Functional Controls
 
 1. **Decoupled Plugged-In vs. On-Battery Power Profiles**:
-   - **Plugged In** section (`Silent`, `Balanced`, `Performance`, `Custom`) with right-aligned CPU fan RPM and active power-source badge (`USB-C` / AC) when plugged in.
-   - **On Battery** section (`Battery Saver`, `Battery Balanced`) with right-aligned GPU fan RPM and an `ACTIVE` badge when on battery.
+   - **Plugged In** section (`Silent`, `Balanced`, `Performance`, `Custom`) with active power-source badge (`USB-C` / AC) when plugged in.
+   - **On Battery** section (`Battery Saver`, `Battery Balanced`) with an `ACTIVE` badge when on battery.
    - Plugged-In and On-Battery performance modes are **decoupled** and configurable independently:
      - Clicking a mode in the **currently active** power state updates the saved preference and immediately applies it to the EC.
      - Clicking a mode in the **inactive** power state (e.g., clicking `Battery Saver` while plugged in, or `Performance` while on battery) **does not** switch the EC to an invalid mode — it only persists that preference for the next AC ↔ Battery transition.

@@ -271,8 +271,6 @@ export component MainWindow inherits Window {
     in property <string> power-source: "Unknown";
     in property <bool> on-battery: false;
     in property <string> active-mode-label: "Unknown";
-    in property <string> cpu-fan-text: "CPU Fan: --";
-    in property <string> gpu-fan-text: "GPU Fan: --";
     in property <string> status-message: "";
 
     // Feature flags
@@ -430,7 +428,6 @@ export component MainWindow inherits Window {
                             title: "Plugged In: " + root.active-mode-label;
                             show-active-badge: root.connected && !root.on-battery;
                             badge-text: root.power-source;
-                            right-text: root.cpu-fan-text;
                         }
 
                         HorizontalLayout {
@@ -518,7 +515,6 @@ export component MainWindow inherits Window {
                             title: "On Battery";
                             show-active-badge: root.connected && root.on-battery;
                             badge-text: "ACTIVE";
-                            right-text: root.gpu-fan-text;
                         }
 
                         HorizontalLayout {
