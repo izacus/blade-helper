@@ -28,6 +28,26 @@ pub enum IpcError {
 
 pub type Result<T> = std::result::Result<T, IpcError>;
 
+/// Returns `true` when `err` represents a benign client disconnect mid-request
+/// (e.g. Windows `ERROR_NO_DATA` / os error 232 "The pipe is being closed",
+/// `ERROR_BROKEN_PIPE` / os error 109, or `ErrorKind::BrokenPipe` / `ConnectionReset`).
+pub fn is_client_disconnect(err: &IpcError) -> bool {
+    let IpcError::Io(io_err) = err else {
+        return false;
+    };
+    if matches!(
+        io_err.kind(),
+        std::io::ErrorKind::BrokenPipe | std::io::ErrorKind::ConnectionReset
+    ) {
+        return true;
+    }
+    #[cfg(windows)]
+    if matches!(io_err.raw_os_error(), Some(109 | 232)) {
+        return true;
+    }
+    false
+}
+
 /// Builds a platform-appropriate local socket / named pipe [`Name`].
 pub fn endpoint_name(name: &str) -> Result<Name<'_>> {
     if GenericNamespaced::is_supported() {

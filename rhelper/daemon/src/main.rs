@@ -1,7 +1,7 @@
 mod service;
 
 use clap::{Parser, Subcommand};
-use log::{error, info, warn};
+use log::{debug, error, info, warn};
 use rhelper_core::{ipc, DaemonConfig};
 use rhelper_daemon::controller::DeviceController;
 use rhelper_daemon::power_monitor::{PowerEventKind, PowerMonitor};
@@ -37,12 +37,30 @@ enum DaemonCommand {
     UninstallService,
 }
 
-fn main() {
-    let cli = Cli::parse();
-    let log_level = if cli.verbose { "debug" } else { "info" };
+fn init_logging(is_service: bool, verbose: bool) {
+    #[cfg(windows)]
+    if is_service {
+        let level = if verbose {
+            log::LevelFilter::Debug
+        } else {
+            log::LevelFilter::Info
+        };
+        if rhelper_daemon::event_log::win_event_log::WindowsEventLogger::init(level).is_ok() {
+            return;
+        }
+    }
+    #[cfg(not(windows))]
+    let _ = is_service;
+
+    let log_level = if verbose { "debug" } else { "info" };
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or(log_level))
         .format_timestamp_secs()
         .init();
+}
+
+fn main() {
+    let cli = Cli::parse();
+    init_logging(cli.service, cli.verbose);
 
     match cli.command {
         Some(DaemonCommand::InstallService) => {
@@ -214,7 +232,11 @@ pub(crate) fn run_daemon_loop(shutdown: Arc<AtomicBool>) {
                             message: "Daemon lock poisoned".to_string(),
                         },
                     }) {
-                        warn!("IPC connection error: {}", e);
+                        if ipc::is_client_disconnect(&e) {
+                            debug!("IPC client disconnected before response completed: {}", e);
+                        } else {
+                            warn!("IPC connection error: {}", e);
+                        }
                     }
                     active_guard.fetch_sub(1, Ordering::SeqCst);
                 });

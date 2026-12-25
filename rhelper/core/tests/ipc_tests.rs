@@ -1,4 +1,7 @@
-use rhelper_core::ipc::{bind_listener, handle_connection, is_authorized_client_exe, send_request};
+use rhelper_core::ipc::{
+    bind_listener, handle_connection, is_authorized_client_exe, is_client_disconnect, send_request,
+    IpcError,
+};
 use rhelper_core::{Request, Response};
 use std::path::Path;
 use std::thread;
@@ -92,5 +95,36 @@ fn test_is_authorized_client_exe() {
             daemon,
             Path::new("/usr/bin/python3")
         ));
+    }
+}
+
+#[test]
+fn test_is_client_disconnect() {
+    let broken = IpcError::Io(std::io::Error::new(
+        std::io::ErrorKind::BrokenPipe,
+        "broken pipe",
+    ));
+    assert!(is_client_disconnect(&broken));
+
+    let reset = IpcError::Io(std::io::Error::new(
+        std::io::ErrorKind::ConnectionReset,
+        "reset",
+    ));
+    assert!(is_client_disconnect(&reset));
+
+    let perm = IpcError::Io(std::io::Error::new(
+        std::io::ErrorKind::PermissionDenied,
+        "denied",
+    ));
+    assert!(!is_client_disconnect(&perm));
+
+    #[cfg(windows)]
+    {
+        let pipe_closing = IpcError::Io(std::io::Error::from_raw_os_error(232));
+        assert!(is_client_disconnect(&pipe_closing));
+        let broken_pipe = IpcError::Io(std::io::Error::from_raw_os_error(109));
+        assert!(is_client_disconnect(&broken_pipe));
+        let access_denied = IpcError::Io(std::io::Error::from_raw_os_error(5));
+        assert!(!is_client_disconnect(&access_denied));
     }
 }
