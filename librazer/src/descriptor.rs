@@ -12,12 +12,25 @@ pub struct Descriptor {
     pub fan_rpm_range: (u16, u16),
     /// Supported performance modes for this model (plugged-in and on-battery).
     pub perf_modes: &'static [PerfMode],
+    /// Performance mode to restore on AC power when the management app exits.
+    pub exit_perf_mode_ac: PerfMode,
+    /// Performance mode to restore on battery when the management app exits.
+    pub exit_perf_mode_battery: PerfMode,
 }
 
 impl Descriptor {
     /// Returns true if this model supports the given performance mode.
     pub fn supports_perf_mode(&self, mode: PerfMode) -> bool {
         self.perf_modes.contains(&mode)
+    }
+
+    /// Returns the performance mode to restore on app exit for the given power state.
+    pub fn exit_perf_mode(&self, on_battery: bool) -> PerfMode {
+        if on_battery {
+            self.exit_perf_mode_battery
+        } else {
+            self.exit_perf_mode_ac
+        }
     }
 }
 
@@ -36,6 +49,8 @@ pub const SUPPORTED: &[Descriptor] = &[
         ],
         fan_rpm_range: (2000, 5000),
         perf_modes: &[PerfMode::Silent, PerfMode::Balanced, PerfMode::Custom],
+        exit_perf_mode_ac: PerfMode::Balanced,
+        exit_perf_mode_battery: PerfMode::Balanced,
     },
     Descriptor {
         model_number_prefix: "RZ09-0482X",
@@ -50,6 +65,8 @@ pub const SUPPORTED: &[Descriptor] = &[
         ],
         fan_rpm_range: (2000, 5000),
         perf_modes: &[PerfMode::Silent, PerfMode::Balanced, PerfMode::Custom],
+        exit_perf_mode_ac: PerfMode::Balanced,
+        exit_perf_mode_battery: PerfMode::Balanced,
     },
     Descriptor {
         model_number_prefix: "RZ09-0530",
@@ -73,6 +90,8 @@ pub const SUPPORTED: &[Descriptor] = &[
             PerfMode::BatterySaver,
             PerfMode::BatteryBalanced,
         ],
+        exit_perf_mode_ac: PerfMode::Performance,
+        exit_perf_mode_battery: PerfMode::BatteryBalanced,
     },
 ];
 
@@ -95,6 +114,8 @@ mod tests {
         assert!(blade14_2025.supports_perf_mode(PerfMode::Performance));
         assert!(blade14_2025.supports_perf_mode(PerfMode::BatterySaver));
         assert!(blade14_2025.supports_perf_mode(PerfMode::BatteryBalanced));
+        assert_eq!(blade14_2025.exit_perf_mode(false), PerfMode::Performance);
+        assert_eq!(blade14_2025.exit_perf_mode(true), PerfMode::BatteryBalanced);
 
         let blade14_2023 = SUPPORTED
             .iter()
@@ -103,5 +124,13 @@ mod tests {
         assert!(blade14_2023.supports_perf_mode(PerfMode::Balanced));
         assert!(!blade14_2023.supports_perf_mode(PerfMode::Performance));
         assert!(!blade14_2023.supports_perf_mode(PerfMode::BatterySaver));
+        assert_eq!(blade14_2023.exit_perf_mode(false), PerfMode::Balanced);
+        assert_eq!(blade14_2023.exit_perf_mode(true), PerfMode::Balanced);
+
+        // Every supported descriptor's exit modes must be in its supported perf_modes
+        for desc in SUPPORTED {
+            assert!(desc.supports_perf_mode(desc.exit_perf_mode_ac));
+            assert!(desc.supports_perf_mode(desc.exit_perf_mode_battery));
+        }
     }
 }

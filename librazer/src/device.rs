@@ -285,6 +285,8 @@ impl Device {
                 PerfMode::BatterySaver,
                 PerfMode::BatteryBalanced,
             ],
+            exit_perf_mode_ac: PerfMode::Balanced,
+            exit_perf_mode_battery: PerfMode::Balanced,
         }
     }
 

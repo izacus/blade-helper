@@ -87,7 +87,7 @@ impl ProbeReport {
             }
         }
         format!(
-            "Descriptor {{\n    model_number_prefix: \"{}\",\n    name: \"{}\",\n    pid: 0x{:04x},\n    features: &[\n{}    ],\n    fan_rpm_range: ({}, {}),\n    perf_modes: &[PerfMode::Silent, PerfMode::Balanced, PerfMode::Custom],\n}},",
+            "Descriptor {{\n    model_number_prefix: \"{}\",\n    name: \"{}\",\n    pid: 0x{:04x},\n    features: &[\n{}    ],\n    fan_rpm_range: ({}, {}),\n    perf_modes: &[PerfMode::Silent, PerfMode::Balanced, PerfMode::Custom],\n    exit_perf_mode_ac: PerfMode::Balanced,\n    exit_perf_mode_battery: PerfMode::Balanced,\n}},",
             self.model,
             self.device_name.replace('"', "\\\""),
             self.pid,
