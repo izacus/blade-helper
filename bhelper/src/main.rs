@@ -161,11 +161,23 @@ fn cmd_set(setting: SetCommand, json: bool) -> Result<()> {
 }
 
 fn cmd_info(json: bool) -> Result<()> {
-    let device = BladeDevice::detect_with_cache()?;
-    if json {
-        display::print_device_info_json(&device);
-    } else {
-        display::print_device_info(&device);
+    match BladeDevice::detect_with_cache() {
+        Ok(device) => {
+            if json {
+                display::print_device_info_json(&device);
+            } else {
+                display::print_device_info(&device);
+            }
+        }
+        Err(_) => {
+            let device = BladeDevice::probe_unrecognized()?;
+            let state = device.read_state()?;
+            if json {
+                display::print_probed_device_info_json(&device, &state);
+            } else {
+                display::print_probed_device_info(&device, &state);
+            }
+        }
     }
     Ok(())
 }

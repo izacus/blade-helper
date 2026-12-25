@@ -115,6 +115,13 @@ pub struct JsonDeviceInfo {
 }
 
 #[derive(Clone, Debug, Serialize)]
+pub struct JsonProbedDeviceInfo {
+    pub device: JsonDeviceInfo,
+    pub recognized: bool,
+    pub detected_settings: JsonDeviceState,
+}
+
+#[derive(Clone, Debug, Serialize)]
 pub struct JsonSettingValue {
     pub setting: String,
     pub value: String,
@@ -231,5 +238,28 @@ mod tests {
             ..Default::default()
         });
         assert_eq!(single_fan.fan_rpm_actual, Some(vec![2900]));
+    }
+
+    #[test]
+    fn test_json_probed_device_info_serialization() {
+        let probed = JsonProbedDeviceInfo {
+            device: JsonDeviceInfo {
+                name: "Unrecognized Razer Laptop".to_string(),
+                model: "RZ09-9999".to_string(),
+                pid: "0x02ff".to_string(),
+                features: vec!["perf".to_string(), "fan".to_string()],
+            },
+            recognized: false,
+            detected_settings: JsonDeviceState::from(&DeviceState {
+                perf_mode: Some(PerfMode::Balanced),
+                fan_rpm_actual: Some(vec![2800, 2700]),
+                ..Default::default()
+            }),
+        };
+        let serialized = serde_json::to_string(&probed).unwrap();
+        assert!(serialized.contains("\"recognized\":false"));
+        assert!(serialized.contains("\"model\":\"RZ09-9999\""));
+        assert!(serialized.contains("\"perf_mode\":\"Balanced\""));
+        assert!(serialized.contains("[2800,2700]"));
     }
 }

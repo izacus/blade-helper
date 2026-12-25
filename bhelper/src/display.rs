@@ -1,6 +1,7 @@
 use crate::device::BladeDevice;
 use crate::settings::{
-    DeviceState, JsonDeviceInfo, JsonDeviceState, JsonSettingValue, SettingValue,
+    DeviceState, JsonDeviceInfo, JsonDeviceState, JsonProbedDeviceInfo, JsonSettingValue,
+    SettingValue,
 };
 use colored::*;
 use librazer::types::PerfMode;
@@ -27,6 +28,42 @@ pub fn print_device_info_json(device: &BladeDevice) {
     println!("{}", serde_json::to_string_pretty(&info).unwrap());
 }
 
+pub fn print_probed_device_info(device: &BladeDevice, state: &DeviceState) {
+    println!(
+        "{}",
+        "Device Information (Unrecognized — Probed)".bold().yellow()
+    );
+    println!("  {}     {}", "Name:".dimmed(), device.name());
+    println!("  {}    {}", "Model:".dimmed(), device.model());
+    println!("  {}      {:#06x}", "PID:".dimmed(), device.pid());
+    println!();
+    println!("{}", "Detected Features:".bold().cyan());
+    if device.features().is_empty() {
+        println!("  {}", "(none detected)".dimmed());
+    } else {
+        for feature in device.features() {
+            println!("  {} {}", "•".green(), feature);
+        }
+    }
+    println!();
+    println!("{}", "Detected Settings:".bold().cyan());
+    print_state_lines(state);
+}
+
+pub fn print_probed_device_info_json(device: &BladeDevice, state: &DeviceState) {
+    let output = JsonProbedDeviceInfo {
+        device: JsonDeviceInfo {
+            name: device.name().to_string(),
+            model: device.model().to_string(),
+            pid: format!("{:#06x}", device.pid()),
+            features: device.features().iter().map(|s| s.to_string()).collect(),
+        },
+        recognized: false,
+        detected_settings: JsonDeviceState::from(state),
+    };
+    println!("{}", serde_json::to_string_pretty(&output).unwrap());
+}
+
 pub fn print_status(device: &BladeDevice, state: &DeviceState) {
     println!(
         "{} {}",
@@ -34,6 +71,10 @@ pub fn print_status(device: &BladeDevice, state: &DeviceState) {
         format!("({})", device.model()).dimmed()
     );
     println!("{}", "─".repeat(40).dimmed());
+    print_state_lines(state);
+}
+
+fn print_state_lines(state: &DeviceState) {
 
     if let Some(perf_mode) = state.perf_mode {
         let mode_color = match perf_mode {

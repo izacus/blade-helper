@@ -1,6 +1,9 @@
+use crate::command;
 use crate::descriptor::{Descriptor, SUPPORTED};
 use crate::error::{RazerError, Result};
+use crate::feature;
 use crate::packet::Packet;
+use crate::types::FanZone;
 
 use log::{debug, trace, warn};
 #[cfg(target_os = "linux")]
@@ -62,6 +65,16 @@ fn read_device_model() -> Result<String> {
 fn read_device_model() -> Result<String> {
     debug!("Unsupported platform detected");
     Err(RazerError::UnsupportedPlatform)
+}
+
+/// Result of probing an unrecognized Razer laptop.
+pub struct ProbedDevice {
+    /// Connected HID device with a generic fallback descriptor.
+    pub device: Device,
+    /// Detected laptop model number prefix (e.g., `"RZ09-XXXXX"`).
+    pub model: String,
+    /// Features detected at runtime via read-only EC probes.
+    pub features: Vec<&'static str>,
 }
 
 impl Device {
@@ -217,5 +230,88 @@ impl Device {
                 })
             }
         }
+    }
+
+    /// Creates a fallback descriptor for an unrecognized Razer laptop PID.
+    pub const fn generic_descriptor(pid: u16) -> Descriptor {
+        Descriptor {
+            model_number_prefix: "RZ09-UNKNOWN",
+            name: "Unrecognized Razer Laptop",
+            pid,
+            features: &[],
+            fan_rpm_range: (2000, 5000),
+        }
+    }
+
+    /// Probes which features this device supports using safe, read-only EC queries.
+    pub fn probe_features(&self) -> Vec<&'static str> {
+        let mut detected = Vec::new();
+
+        if command::get_battery_charge_limit(self).is_ok() {
+            detected.push(feature::BATTERYCARE);
+        }
+        if command::get_fan_rpm(self, FanZone::Zone1).is_ok()
+            || command::get_fan_rpm_actual(self, FanZone::Zone1).is_ok()
+        {
+            detected.push(feature::FAN);
+        }
+        if command::get_fn_key_mode(self).is_ok() {
+            detected.push(feature::FNKEYROW);
+        }
+        if command::get_keyboard_brightness(self).is_ok() {
+            detected.push(feature::KBDBACKLIGHT);
+        }
+        if command::get_logo_mode(self).is_ok() {
+            detected.push(feature::LIDLOGO);
+        }
+        if command::get_perf_mode(self).is_ok() {
+            detected.push(feature::PERF);
+        }
+
+        detected
+    }
+
+    /// Connects to an unrecognized Razer laptop by trying each enumerated Razer PID
+    /// and probing its supported features via read-only commands.
+    pub fn detect_unrecognized() -> Result<ProbedDevice> {
+        let enumeration = Device::enumerate()?;
+        let mut last_err = None;
+
+        for pid in &enumeration.pids {
+            let desc = Device::generic_descriptor(*pid);
+            match Device::new(desc) {
+                Ok(device) => {
+                    let features = device.probe_features();
+                    return Ok(ProbedDevice {
+                        device,
+                        model: enumeration.model,
+                        features,
+                    });
+                }
+                Err(e) => {
+                    debug!("Failed to open PID 0x{:04X}: {}", pid, e);
+                    last_err = Some(e);
+                }
+            }
+        }
+
+        Err(last_err.unwrap_or(RazerError::UnsupportedModel {
+            model: enumeration.model,
+            pids: enumeration.pids,
+        }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_generic_descriptor() {
+        let desc = Device::generic_descriptor(0x02ab);
+        assert_eq!(desc.pid, 0x02ab);
+        assert_eq!(desc.name, "Unrecognized Razer Laptop");
+        assert_eq!(desc.fan_rpm_range, (2000, 5000));
+        assert!(desc.features.is_empty());
     }
 }

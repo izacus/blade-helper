@@ -32,34 +32,52 @@ fn razer_device_exists() -> bool {
 
 pub struct BladeDevice {
     inner: device::Device,
+    model_override: Option<String>,
+    probed_features: Option<Vec<&'static str>>,
 }
 
 impl BladeDevice {
+    fn map_detect_error(e: librazer::error::RazerError) -> Error {
+        let err_msg = e.to_string().to_lowercase();
+
+        // Skip permission check if the error is about invalid arguments (protocol issue)
+        if err_msg.contains("einval") || err_msg.contains("invalid argument") {
+            return Error::DeviceNotFound;
+        }
+
+        // Check for permission-related errors
+        if err_msg.contains("permission")
+            || err_msg.contains("access denied")
+            || err_msg.contains("operation not permitted")
+        {
+            return Error::PermissionDenied;
+        }
+
+        // On Linux, if device exists in /sys but hidapi can't see it, likely permissions
+        if razer_device_exists() {
+            return Error::PermissionDenied;
+        }
+
+        Error::DeviceNotFound
+    }
+
     pub fn detect() -> Result<Self> {
-        let inner = device::Device::detect().map_err(|e| {
-            let err_msg = e.to_string().to_lowercase();
+        let inner = device::Device::detect().map_err(Self::map_detect_error)?;
+        Ok(Self {
+            inner,
+            model_override: None,
+            probed_features: None,
+        })
+    }
 
-            // Skip permission check if the error is about invalid arguments (protocol issue)
-            if err_msg.contains("einval") || err_msg.contains("invalid argument") {
-                return Error::DeviceNotFound;
-            }
-
-            // Check for permission-related errors
-            if err_msg.contains("permission")
-                || err_msg.contains("access denied")
-                || err_msg.contains("operation not permitted")
-            {
-                return Error::PermissionDenied;
-            }
-
-            // On Linux, if device exists in /sys but hidapi can't see it, likely permissions
-            if razer_device_exists() {
-                return Error::PermissionDenied;
-            }
-
-            Error::DeviceNotFound
-        })?;
-        Ok(Self { inner })
+    /// Probes an unrecognized Razer laptop and detects its supported features at runtime.
+    pub fn probe_unrecognized() -> Result<Self> {
+        let probed = device::Device::detect_unrecognized().map_err(Self::map_detect_error)?;
+        Ok(Self {
+            inner: probed.device,
+            model_override: Some(probed.model),
+            probed_features: Some(probed.features),
+        })
     }
 
     pub fn detect_with_cache() -> Result<Self> {
@@ -70,7 +88,11 @@ impl BladeDevice {
                 if let Some(desc) = descriptor::SUPPORTED.iter().find(|d| d.pid == cached_pid) {
                     if let Ok(inner) = device::Device::new(desc.clone()) {
                         debug!("Successfully connected using cached PID");
-                        return Ok(Self { inner });
+                        return Ok(Self {
+                            inner,
+                            model_override: None,
+                            probed_features: None,
+                        });
                     }
                 }
                 debug!("Cached PID failed, falling back to full detection");
@@ -93,7 +115,9 @@ impl BladeDevice {
     }
 
     pub fn model(&self) -> &str {
-        self.inner.info.model_number_prefix
+        self.model_override
+            .as_deref()
+            .unwrap_or(self.inner.info.model_number_prefix)
     }
 
     pub fn pid(&self) -> u16 {
@@ -101,11 +125,13 @@ impl BladeDevice {
     }
 
     pub fn features(&self) -> &[&str] {
-        self.inner.info.features
+        self.probed_features
+            .as_deref()
+            .unwrap_or(self.inner.info.features)
     }
 
     pub fn supports(&self, feature: &str) -> bool {
-        self.inner.info.features.contains(&feature)
+        self.features().contains(&feature)
     }
 
     pub fn read_state(&self) -> Result<DeviceState> {
