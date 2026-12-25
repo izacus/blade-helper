@@ -1,7 +1,5 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-mod tray;
-
 #[cfg(not(windows))]
 fn main() {
     eprintln!("bladehelper-win is only supported on Windows.");
@@ -9,13 +7,13 @@ fn main() {
 
 #[cfg(windows)]
 mod app {
-    use crate::tray::create_tray;
     use bladehelper_core::{ipc, DaemonConfig, DeviceSnapshot, Request, Response};
     use bladehelper_win::battery_power::{read_battery_telemetry, BatteryTelemetry};
     use bladehelper_win::capabilities::UiCapabilities;
     use bladehelper_win::display::{
         query_internal_display, set_internal_drr, set_internal_refresh_rate, InternalDisplayState,
     };
+    use bladehelper_win::tray::{create_tray, format_tray_tooltip};
     use bladehelper_win::window_layout::{
         compute_clamped_position, compute_flyout_position, compute_logical_bounds, ease_out_alpha,
         PhysicalRect,
@@ -31,7 +29,7 @@ mod app {
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::{mpsc, OnceLock};
     use std::time::{Duration, Instant};
-    use tray_icon::{menu::MenuEvent, MouseButton, MouseButtonState, TrayIconEvent};
+    use tray_icon::{menu::MenuEvent, MouseButton, MouseButtonState, TrayIcon, TrayIconEvent};
     use windows_sys::core::BOOL;
     use windows_sys::Win32::Foundation::{
         CloseHandle, GetLastError, ERROR_ALREADY_EXISTS, HANDLE, HWND, LPARAM, POINT, RECT,
@@ -529,7 +527,34 @@ mod app {
         }
     }
 
+    thread_local! {
+        static TRAY_ICON: RefCell<Option<TrayIcon>> = const { RefCell::new(None) };
+        static LAST_TOOLTIP: RefCell<String> = const { RefCell::new(String::new()) };
+    }
+
+    fn set_tray_tooltip(text: &str) {
+        let changed = LAST_TOOLTIP.with(|last| {
+            let mut prev = last.borrow_mut();
+            if *prev == text {
+                false
+            } else {
+                prev.clear();
+                prev.push_str(text);
+                true
+            }
+        });
+        if !changed {
+            return;
+        }
+        TRAY_ICON.with(|slot| {
+            if let Some(tray) = slot.borrow().as_ref() {
+                let _ = tray.set_tooltip(Some(text));
+            }
+        });
+    }
+
     fn apply_snapshot(ui: &MainWindow, snap: &DeviceSnapshot, bat: &BatteryTelemetry) {
+        set_tray_tooltip(&format_tray_tooltip(snap.perf_mode, snap.power_source));
         ui.set_connected(true);
         ui.set_device_name(SharedString::from(format!(
             "BladeHelper — {}",
@@ -721,6 +746,7 @@ mod app {
                                     Err(e) => {
                                         debug!("IPC request failed: {}", e);
                                         w.set_connected(false);
+                                        set_tray_tooltip("BladeHelper — Service Offline");
                                         w.set_device_name(SharedString::from(
                                             "BladeHelper — Service Offline",
                                         ));
@@ -803,7 +829,8 @@ mod app {
         };
 
         let ui = MainWindow::new()?;
-        let (_tray, tray_ids) = create_tray()?;
+        let (tray, tray_ids) = create_tray()?;
+        TRAY_ICON.with(|slot| *slot.borrow_mut() = Some(tray));
 
         // Track when the popup was shown, whether it gained foreground focus, and
         // create timers/hide_popup FIRST so every hide path (X, Escape, Alt+F4, links) stops timers!
@@ -1248,11 +1275,27 @@ mod app {
         thread_local! {
             static SHOW_CB: RefCell<Option<Rc<dyn Fn()>>> = RefCell::new(None);
             static TOGGLE_CB: RefCell<Option<Rc<dyn Fn()>>> = RefCell::new(None);
+            static HOVER_REFRESH_CB: RefCell<Option<Rc<dyn Fn()>>> = RefCell::new(None);
         }
 
         {
             let show_rc: Rc<dyn Fn()> = show_popup.clone();
             SHOW_CB.with(|slot| *slot.borrow_mut() = Some(show_rc));
+
+            let ui_hover = ui.as_weak();
+            let last_hover_refresh: Rc<Cell<Option<Instant>>> = Rc::new(Cell::new(None));
+            let hover_rc: Rc<dyn Fn()> = Rc::new(move || {
+                if let Some(prev) = last_hover_refresh.get() {
+                    if prev.elapsed() < Duration::from_secs(2) {
+                        return;
+                    }
+                }
+                last_hover_refresh.set(Some(Instant::now()));
+                if let Some(w) = ui_hover.upgrade() {
+                    send_and_update(&w, Request::GetStatus);
+                }
+            });
+            HOVER_REFRESH_CB.with(|slot| *slot.borrow_mut() = Some(hover_rc));
 
             let ui_toggle = ui.as_weak();
             let hidden_toggle = hidden_at.clone();
@@ -1288,14 +1331,13 @@ mod app {
             });
         });
 
-        // Event-driven tray icon left-click handler (zero idle polling!)
-        TrayIconEvent::set_event_handler(Some(|event| {
-            if let TrayIconEvent::Click {
+        // Event-driven tray icon left-click & hover-refresh handler (zero idle polling!)
+        TrayIconEvent::set_event_handler(Some(|event| match event {
+            TrayIconEvent::Click {
                 button: MouseButton::Left,
                 button_state: MouseButtonState::Up,
                 ..
-            } = event
-            {
+            } => {
                 let _ = slint::invoke_from_event_loop(|| {
                     TOGGLE_CB.with(|slot| {
                         if let Some(cb) = slot.borrow().as_ref() {
@@ -1304,6 +1346,16 @@ mod app {
                     });
                 });
             }
+            TrayIconEvent::Enter { .. } => {
+                let _ = slint::invoke_from_event_loop(|| {
+                    HOVER_REFRESH_CB.with(|slot| {
+                        if let Some(cb) = slot.borrow().as_ref() {
+                            cb();
+                        }
+                    });
+                });
+            }
+            _ => {}
         }));
 
         // Event-driven tray context menu handler (zero idle polling!)

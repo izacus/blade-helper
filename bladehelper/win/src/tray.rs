@@ -1,8 +1,49 @@
+use librazer::types::{PerfMode, PowerSource};
 #[cfg(windows)]
 use tray_icon::{
     menu::{Menu, MenuId, MenuItem, PredefinedMenuItem},
     Icon, TrayIcon, TrayIconBuilder,
 };
+
+fn perf_mode_name(mode: PerfMode) -> &'static str {
+    match mode {
+        PerfMode::Balanced => "Balanced",
+        PerfMode::Performance => "Performance",
+        PerfMode::Silent => "Silent",
+        PerfMode::Custom => "Custom",
+        PerfMode::BatterySaver => "Battery Saver",
+        PerfMode::BatteryBalanced => "Battery Balanced",
+    }
+}
+
+fn power_source_label(source: PowerSource) -> String {
+    match source {
+        PowerSource::Battery => "On Battery".to_string(),
+        PowerSource::UsbC => "USB-C".to_string(),
+        PowerSource::Other(0x01) => "AC".to_string(),
+        PowerSource::Other(code) => format!("Charger (0x{:02x})", code),
+    }
+}
+
+/// Formats the system tray tooltip showing the active performance profile and power source
+/// (charger type or On Battery). Always stays well under Windows' 127-char `szTip` limit.
+pub fn format_tray_tooltip(
+    perf_mode: Option<PerfMode>,
+    power_source: Option<PowerSource>,
+) -> String {
+    match (perf_mode, power_source) {
+        (Some(mode), Some(src)) => {
+            format!(
+                "BladeHelper — {} ({})",
+                perf_mode_name(mode),
+                power_source_label(src)
+            )
+        }
+        (Some(mode), None) => format!("BladeHelper — {}", perf_mode_name(mode)),
+        (None, Some(src)) => format!("BladeHelper — {}", power_source_label(src)),
+        (None, None) => "BladeHelper — Connecting...".to_string(),
+    }
+}
 
 #[cfg(windows)]
 pub struct TrayIds {
