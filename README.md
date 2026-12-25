@@ -142,15 +142,15 @@ blade-helper --json status
 
 ## Adding Support for Your Laptop
 
-You can add support for an unrecognized Razer Blade model using `blade-helper probe-device`:
+To request or add support for an unrecognized Razer Blade model, use `blade-helper probe-device`:
 
 1. Run the probe command on your Razer laptop (works on both Windows and Linux):
    ```bash
    blade-helper probe-device
    ```
    This safely issues read-only EC queries to detect your USB PID, BIOS/DMI model number prefix, EC firmware version, fan RPM limits, and supported features, and prints a ready-to-paste Rust `Descriptor` snippet.
-2. Paste the generated `Descriptor` into `SUPPORTED` in [librazer/src/descriptor.rs](librazer/src/descriptor.rs), and verify its supported `perf_modes` and exit fallback modes (`exit_perf_mode_ac` / `exit_perf_mode_battery`).
-3. Verify your device with `blade-helper info` and `blade-helper status`, then open a PR!
+2. [Open an issue](https://github.com/izacus/razer-laptop-tools/issues/new) in this repository with your laptop's exact model name and the full output of `blade-helper probe-device`.
+3. *(Optional, for contributors)* Paste the generated `Descriptor` into `SUPPORTED` in [librazer/src/descriptor.rs](librazer/src/descriptor.rs), verify its supported `perf_modes` and exit fallback modes (`exit_perf_mode_ac` / `exit_perf_mode_battery`) with `blade-helper info` and `blade-helper status`, and open a PR.
 
 ## Reverse Engineering
 
