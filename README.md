@@ -46,6 +46,16 @@ Don't see your laptop? See [Adding Support for Your Laptop](#adding-support-for-
   <img src="bladehelper/win/assets/screenshot.png" alt="BladeHelper Windows UI" width="380" />
 </p>
 
+### Installing on Windows
+
+[![Download BladeHelper MSI (Latest Release)][msi-badge]][latest-release]
+
+1. Open the [Latest Release][latest-release] and download **`BladeHelper-<version>-x64.msi`**.
+2. Run the `.msi` installer and follow the prompts.
+3. BladeHelper starts automatically in the system tray — click the tray icon (or open **BladeHelper** from the Start Menu) to configure your laptop.
+
+The MSI installs BladeHelper to `C:\Program Files\BladeHelper\`, registers and starts the `BladeHelperDaemon` background service, adds a Start Menu shortcut, and configures automatic minimized startup at login. To upgrade, run a newer MSI; to remove, uninstall **BladeHelper** from Windows **Settings → Apps**.
+
 ### Features
 - **Power-Efficient Event-Driven Daemon**: subscribes to Windows `GUID_ACDC_POWER_SOURCE` and suspend/resume notifications (zero idle USB HID polling, zero idle tray CPU wakeups), logs to the Windows Application Event Log in service mode, and automatically reconciles EC state (including restoring Normal mode so hardware `Fn` hotkeys always work) on startup, resume, and shutdown
 - **Decoupled Plugged-In & On-Battery Profiles**: configure AC (`Silent`, `Balanced`, `Performance`, `Custom` with CPU/GPU boost) and Battery (`Battery Saver`, `Battery Balanced`) modes independently without forcing invalid EC states
@@ -57,16 +67,6 @@ Don't see your laptop? See [Adding Support for Your Laptop](#adding-support-for-
 - **Secured Windows Service**: runs as `LocalSystem` with machine-wide config in `%ProgramData%\bladehelper\daemon.toml` (protected `SYSTEM` + `Administrators` ACL) and a hardened Medium-IL named pipe verifying `bladehelper.exe` peer processes
 
 See [bladehelper/win/REQUIREMENTS.md](bladehelper/win/REQUIREMENTS.md) for the full specification.
-
-### Installing BladeHelper on Windows
-
-Download `BladeHelper-<version>-x64.msi` from [GitHub Releases](../../releases), or build locally with WiX Toolset v5 (`dotnet tool install --global wix --version 5.0.2`):
-
-```powershell
-.\bladehelper\win\installer\package-msi.ps1
-```
-
-The MSI installs `bladehelper-daemon.exe` and `bladehelper.exe` to `C:\Program Files\BladeHelper\`, registers and starts `BladeHelperDaemon` as an automatic Windows Service, and adds an all-users login autostart entry (`--minimized`) plus Start Menu shortcut.
 
 ## BHelper (Cross-Platform CLI)
 
@@ -83,7 +83,7 @@ The MSI installs `bladehelper-daemon.exe` and `bladehelper.exe` to `C:\Program F
 
 ### Installation
 
-Download prebuilt binaries (`bhelper-<version>-windows-x64.exe` or `bhelper-<version>-linux-amd64`) from [GitHub Releases](../../releases), or build from source:
+Download prebuilt binaries (`bhelper-<version>-windows-x64.exe` or `bhelper-<version>-linux-amd64`) from [GitHub Releases][latest-release], or build from source:
 
 ```bash
 cargo install --path bhelper
@@ -190,3 +190,6 @@ Read about the USB HID protocol and reverse engineering process in [data/README.
 ## License
 
 All source code in this repository is licensed under the [MIT License](LICENSE). Prebuilt `bladehelper.exe` binaries and Windows MSI installers statically link the [Slint](https://slint.dev/) UI toolkit under `GPL-3.0-only` and are distributed under the GNU General Public License v3.0.
+
+[latest-release]: https://github.com/izacus/blade-helper/releases/latest
+[msi-badge]: https://img.shields.io/github/v/release/izacus/blade-helper?style=for-the-badge&logo=data:image/svg%2Bxml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAxNiAxNiIgZmlsbD0iI2ZmZiI%2BPHBhdGggZD0iTTAgMGg3LjV2Ny41SDB6TTguNSAwSDE2djcuNUg4LjV6TTAgOC41aDcuNVYxNkgwek04LjUgOC41SDE2VjE2SDguNXoiLz48L3N2Zz4%3D&label=Download%20BladeHelper%20MSI&labelColor=24292f&color=2ea043
