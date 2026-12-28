@@ -3,11 +3,41 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Blade Helper for Razer laptops</title>
+  <title>Blade Helper for Razer laptops — Razer Synapse Alternative (Windows &amp; Linux)</title>
   <meta
     name="description"
-    content="A lightweight replacement for Razer Synapse for Razer laptops. Works on Windows and Linux. Fast, open-source, battery and memory efficient."
+    content="Open-source Razer Synapse alternative for Razer Blade laptops on Windows and Linux. Control performance modes, fan speed, battery charge limits, and lighting."
   />
+  <meta
+    name="keywords"
+    content="Razer Synapse alternative, Razer Synapse replacement, Razer Blade Linux support, Razer laptop Linux, Razer Blade fan control, Razer Blade battery charge limit, BladeHelper, bhelper"
+  />
+  <meta name="robots" content="index, follow" />
+  <meta name="theme-color" content="#44d62c" />
+  <link rel="canonical" href="https://izacus.github.io/blade-helper/" />
+
+  <meta property="og:type" content="website" />
+  <meta property="og:url" content="https://izacus.github.io/blade-helper/" />
+  <meta property="og:site_name" content="Blade Helper" />
+  <meta property="og:title" content="Blade Helper for Razer laptops — Razer Synapse Alternative" />
+  <meta
+    property="og:description"
+    content="Open-source Razer Synapse alternative for Razer Blade laptops on Windows and Linux. Control performance modes, fan speed, battery charge limits, and lighting."
+  />
+  <meta property="og:image" content="https://izacus.github.io/blade-helper/assets/screenshot.png" />
+  <meta property="og:image:width" content="654" />
+  <meta property="og:image:height" content="1308" />
+  <meta property="og:image:alt" content="BladeHelper Windows system tray app controlling a Razer Blade laptop" />
+
+  <meta name="twitter:card" content="summary" />
+  <meta name="twitter:title" content="Blade Helper for Razer laptops — Razer Synapse Alternative" />
+  <meta
+    name="twitter:description"
+    content="Open-source Razer Synapse alternative for Razer Blade laptops on Windows and Linux. Control performance modes, fans, battery charge limits, and lighting."
+  />
+  <meta name="twitter:image" content="https://izacus.github.io/blade-helper/assets/icon.png" />
+  <meta name="twitter:image:alt" content="Blade Helper logo" />
+
   <link rel="icon" type="image/png" href="assets/icon.png" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -16,6 +46,38 @@
     rel="stylesheet"
   />
   <link rel="stylesheet" href="styles.css" />
+
+  <script type="application/ld+json">
+    {
+      "@context": "https://schema.org",
+      "@type": "SoftwareApplication",
+      "name": "Blade Helper",
+      "alternateName": ["BladeHelper", "bhelper"],
+      "applicationCategory": "UtilitiesApplication",
+      "operatingSystem": "Windows 10, Windows 11, Linux",
+      "softwareVersion": "1.1.3",
+      "description": "Open-source Razer Synapse alternative and replacement for Razer Blade laptops on Windows and Linux. Control performance modes, fan speed, battery charge limit, display refresh rate, and keyboard lighting.",
+      "url": "https://izacus.github.io/blade-helper/",
+      "downloadUrl": "https://github.com/izacus/blade-helper/releases/latest",
+      "codeRepository": "https://github.com/izacus/blade-helper",
+      "license": "https://github.com/izacus/blade-helper/blob/main/LICENSE",
+      "screenshot": "https://izacus.github.io/blade-helper/assets/screenshot.png",
+      "offers": {
+        "@type": "Offer",
+        "price": "0",
+        "priceCurrency": "USD"
+      },
+      "featureList": [
+        "Battery and memory efficient Windows background service",
+        "Separate AC and battery performance profiles",
+        "Auto, manual RPM, and Max Fan control",
+        "Battery charge limit (50-80%) and one-time 100% top-up",
+        "Display refresh rate and Windows 11 Dynamic Refresh Rate toggle",
+        "Keyboard backlight, RGB effects, Fn key row, and lid logo control",
+        "Full Linux support via bhelper CLI with JSON output"
+      ]
+    }
+  </script>
 </head>
 <body>
   <div class="accent-bar" aria-hidden="true"></div>
@@ -42,7 +104,7 @@
         <p class="eyebrow">Windows &amp; Linux &middot; Open Source</p>
         <h1>Blade Helper for Razer laptops</h1>
         <p class="lead">
-          A lightweight replacement for Razer Synapse for Razer laptops. Works on Windows and Linux.
+          A lightweight replacement and alternative to Razer Synapse for Razer laptops. Works on Windows and Linux.
           Fast, open-source, battery and memory efficient.
         </p>
 
@@ -69,9 +131,11 @@
         <figure class="screenshot-frame">
           <img
             src="assets/screenshot.png"
-            alt="BladeHelper Windows system tray interface showing plugged-in and battery profiles, fan control, battery charge limit, display refresh rate, keyboard lighting, and lid logo controls"
+            alt="Blade Helper Windows tray interface — Razer Synapse alternative showing plugged-in and battery profiles, fan control, battery charge limit, display refresh rate, keyboard lighting, and lid logo controls"
             width="340"
             height="680"
+            loading="eager"
+            decoding="async"
           />
           <figcaption>BladeHelper Windows tray app on a Razer Blade 14&quot; (2025).</figcaption>
         </figure>
@@ -82,7 +146,7 @@
       <div class="container">
         <h2>Features</h2>
         <p class="section-intro">
-          Direct USB HID control for your laptop&apos;s embedded controller. Built to replace heavy vendor software.
+          A fast Razer Synapse alternative with direct USB HID control for your Razer Blade&apos;s embedded controller.
         </p>
 
         <ul class="feature-list">
@@ -124,9 +188,9 @@
 
     <section id="laptops" class="section">
       <div class="container">
-        <h2>Compatible Laptops</h2>
+        <h2>Compatible Razer Blade Laptops</h2>
         <p class="section-intro">
-          Currently supported Razer Blade models. Available controls depend on each model&apos;s hardware.
+          Supported Razer Blade 14, 15, 16, 17, and 18 models on Windows and Linux. Available controls depend on hardware.
         </p>
 
         <div class="table-wrap">
@@ -222,9 +286,9 @@
 
     <section id="linux" class="section">
       <div class="container">
-        <h2>Linux Support</h2>
+        <h2>Linux Support for Razer Laptops</h2>
         <p class="section-intro">
-          Linux is supported via the <code>bhelper</code> CLI. Every hardware feature is available from the terminal, with optional JSON output for scripts.
+          Full Linux support for Razer Blade laptops is available via the <code>bhelper</code> CLI. Control performance modes, fan speed, battery charge limits, and lighting from the terminal, with optional JSON output.
         </p>
 
         <div class="code-card">
@@ -277,7 +341,7 @@ sudo udevadm control --reload-rules &amp;&amp; sudo udevadm trigger</code></pre>
 
     <section id="verify" class="section">
       <div class="container">
-        <h2>Model Verification</h2>
+        <h2>Verify Your Razer Blade Model</h2>
 
         <div class="verify-box">
           <p class="verify-headline">
