@@ -29,6 +29,8 @@ pub struct Device {
     device: hidapi::HidDevice,
     /// Device descriptor containing model info and supported features.
     pub info: Descriptor,
+    /// USB Vendor ID of the opened HID device.
+    vid: u16,
     /// OS-specific USB HID device node path.
     path: String,
     /// USB HID product string reported by the device, if available.
@@ -89,6 +91,11 @@ impl Device {
         &self.info
     }
 
+    /// Returns the USB Vendor ID of the opened HID device.
+    pub fn vid(&self) -> u16 {
+        self.vid
+    }
+
     /// Returns the OS-specific USB HID device path that was opened.
     pub fn path(&self) -> &str {
         &self.path
@@ -99,25 +106,35 @@ impl Device {
         self.product_string.as_deref()
     }
 
-    /// Enumerates connected Razer USB HID product IDs.
-    pub(crate) fn enumerate_pids() -> Result<Vec<u16>> {
-        let pids: Vec<u16> = hidapi::HidApi::new()?
-            .device_list()
-            .filter(|info| info.vendor_id() == Device::RAZER_VID)
-            .map(|info| info.product_id())
-            .collect::<std::collections::HashSet<_>>()
-            .into_iter()
-            .collect();
-
-        if pids.is_empty() {
-            return Err(RazerError::NoDevicesFound);
-        }
-        Ok(pids)
-    }
-
     /// Reads the laptop model number prefix from BIOS/DMI.
     pub(crate) fn read_model() -> Result<String> {
         read_device_model()
+    }
+
+    /// Opens a specific USB HID device node directly without sending a dummy zero feature report.
+    ///
+    /// Used by the discovery/probing engine so read-only EC identification commands can be issued
+    /// directly against each candidate interface.
+    pub(crate) fn open_raw_path(
+        api: &hidapi::HidApi,
+        raw_path: &std::ffi::CStr,
+        vid: u16,
+        product_string: Option<String>,
+        descriptor: Descriptor,
+    ) -> Result<Device> {
+        let device = api
+            .open_path(raw_path)
+            .map_err(|e| RazerError::DeviceOpenFailed {
+                name: descriptor.name.to_string(),
+                reason: e.to_string(),
+            })?;
+        Ok(Device {
+            device,
+            info: descriptor,
+            vid,
+            path: raw_path.to_string_lossy().into_owned(),
+            product_string,
+        })
     }
 
     /// Creates a new Device with the specified descriptor.
@@ -146,6 +163,7 @@ impl Device {
                             return Ok(Device {
                                 device,
                                 info: descriptor.clone(),
+                                vid: Device::RAZER_VID,
                                 path: path.to_string_lossy().into_owned(),
                                 product_string: info.product_string().map(|s| s.to_string()),
                             });
@@ -310,7 +328,7 @@ impl Device {
         if command::get_keyboard_brightness(self).is_ok() {
             detected.push(feature::KBDBACKLIGHT);
         }
-        if crate::probe::has_hid_lamparray_for_pid(self.info.pid) {
+        if crate::probe::has_hid_lamparray_for_vid_pid(self.vid, self.info.pid) {
             detected.push(feature::KBDRGB);
         }
         if command::get_logo_mode(self).is_ok() {
@@ -323,37 +341,23 @@ impl Device {
         detected
     }
 
-    /// Connects to an unrecognized Razer laptop by trying each enumerated Razer PID
-    /// and probing its supported features via read-only commands.
+    /// Connects to an unrecognized Razer laptop by enumerating USB HID devices,
+    /// filtering out non-laptop Razer peripherals (mice, external keyboards, etc.)
+    /// via read-only laptop EC commands, and falling back to full USB HID enumeration
+    /// if no Razer (`VID 0x1532`) laptop EC responds.
     pub fn detect_unrecognized() -> Result<ProbedDevice> {
-        let enumeration = Device::enumerate()?;
-        let mut last_err = None;
-
-        for pid in &enumeration.pids {
-            let desc = Device::generic_descriptor(*pid);
-            match Device::new(desc) {
-                Ok(mut device) => {
-                    if let Ok(limits) = command::get_fan_rpm_limits(&device) {
-                        device.info.fan_rpm_range = (limits.min_rpm, limits.max_rpm);
-                    }
-                    let features = device.probe_features();
-                    return Ok(ProbedDevice {
-                        device,
-                        model: enumeration.model,
-                        features,
-                    });
-                }
-                Err(e) => {
-                    debug!("Failed to open PID 0x{:04X}: {}", pid, e);
-                    last_err = Some(e);
-                }
-            }
+        let model = Device::read_model().unwrap_or_else(|_| "RZ09-UNKNOWN".to_string());
+        let discovered = crate::probe::discover_laptop_device(&model, false, false)?;
+        let mut device = discovered.device;
+        if let Ok(limits) = command::get_fan_rpm_limits(&device) {
+            device.info.fan_rpm_range = (limits.min_rpm, limits.max_rpm);
         }
-
-        Err(last_err.unwrap_or(RazerError::UnsupportedModel {
-            model: enumeration.model,
-            pids: enumeration.pids,
-        }))
+        let features = device.probe_features();
+        Ok(ProbedDevice {
+            device,
+            model,
+            features,
+        })
     }
 }
 

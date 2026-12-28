@@ -4,7 +4,7 @@ use crate::settings::{
     SettingValue,
 };
 use colored::*;
-use librazer::probe::ProbeReport;
+use librazer::probe::{DiscoveryMethod, ProbeReport};
 use librazer::types::PerfMode;
 
 fn build_json_device_info(device: &BladeDevice) -> JsonDeviceInfo {
@@ -88,6 +88,12 @@ pub fn print_probe_report(report: &ProbeReport) {
         report.pid
     );
     println!("  {}  {}", "USB Node:".dimmed(), report.usb_path);
+    let discovery_label = match report.discovery_method {
+        DiscoveryMethod::KnownDescriptor => "Known descriptor".green(),
+        DiscoveryMethod::RazerUsbEnumeration => "Razer USB enumeration".cyan(),
+        DiscoveryMethod::FullUsbEnumeration => "USB HID enumeration fallback".yellow(),
+    };
+    println!("  {} {}", "Discovery:".dimmed(), discovery_label);
     if let Some(fw) = &report.firmware {
         println!("  {}  {}", "Firmware:".dimmed(), fw);
     } else {
@@ -166,6 +172,21 @@ pub fn print_probe_report(report: &ProbeReport) {
             println!(
                 "  • MI_{:02}  usage_page=0x{:04x}  usage=0x{:04x}",
                 iface.interface_number, iface.usage_page, iface.usage
+            );
+        }
+    }
+
+    if !report.skipped_devices.is_empty() {
+        println!();
+        println!("{}", "Skipped USB Devices:".bold().cyan());
+        for skipped in &report.skipped_devices {
+            let label = skipped.product_string.as_deref().unwrap_or("(unnamed)");
+            println!(
+                "  • {:04x}:{:04x}  {} — {}",
+                skipped.vid,
+                skipped.pid,
+                label,
+                skipped.reason.dimmed()
             );
         }
     }
