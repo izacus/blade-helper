@@ -56,7 +56,11 @@ fn test_target_mode_for_transition() {
         ..cfg
     };
     assert_eq!(
-        target_mode_for_transition(Some(PowerSource::UsbC(100)), PowerSource::Battery, &disabled),
+        target_mode_for_transition(
+            Some(PowerSource::UsbC(100)),
+            PowerSource::Battery,
+            &disabled
+        ),
         None
     );
 }
@@ -150,7 +154,10 @@ fn test_target_mode_for_resume() {
         auto_switch_power_profile: false,
         ..cfg
     };
-    assert_eq!(target_mode_for_resume(PowerSource::UsbC(100), &disabled), None);
+    assert_eq!(
+        target_mode_for_resume(PowerSource::UsbC(100), &disabled),
+        None
+    );
 }
 
 #[test]
@@ -183,7 +190,11 @@ fn test_target_mode_for_drift_restores_only_when_ec_diverges() {
         ..cfg
     };
     assert_eq!(
-        target_mode_for_drift(PowerSource::UsbC(100), Some(PerfMode::Performance), &disabled),
+        target_mode_for_drift(
+            PowerSource::UsbC(100),
+            Some(PerfMode::Performance),
+            &disabled
+        ),
         None
     );
 }
@@ -205,7 +216,8 @@ fn test_lid_logo_action_for_resume() {
 
     // Resumed on AC (plugged in while hibernated) -> restore Breathing and clear saved mode
     let on_ac =
-        lid_logo_action_for_resume(PowerSource::UsbC(100), Some(LogoMode::Off), &cfg_battery).unwrap();
+        lid_logo_action_for_resume(PowerSource::UsbC(100), Some(LogoMode::Off), &cfg_battery)
+            .unwrap();
     assert_eq!(on_ac.set_mode, Some(LogoMode::Breathing));
     assert_eq!(on_ac.next_saved_mode, None);
 
@@ -250,10 +262,17 @@ fn test_effective_lid_logo_mode_and_deferred_change_on_battery() {
     ));
     // Plugged in -> reports live EC state and applies changes immediately
     assert_eq!(
-        effective_lid_logo_mode(Some(LogoMode::Breathing), Some(PowerSource::UsbC(100)), &cfg),
+        effective_lid_logo_mode(
+            Some(LogoMode::Breathing),
+            Some(PowerSource::UsbC(100)),
+            &cfg
+        ),
         Some(LogoMode::Breathing)
     );
-    assert!(!should_defer_lid_logo_change(Some(PowerSource::UsbC(100)), &cfg));
+    assert!(!should_defer_lid_logo_change(
+        Some(PowerSource::UsbC(100)),
+        &cfg
+    ));
 
     // When disable_lid_logo_on_battery is unchecked, never defer even on battery
     let disabled_cfg = DaemonConfig {
@@ -333,7 +352,12 @@ fn test_keyboard_lighting_action_noop_when_unset() {
         None
     );
     assert_eq!(
-        keyboard_action_for_transition(Some(PowerSource::UsbC(100)), PowerSource::Battery, None, &cfg),
+        keyboard_action_for_transition(
+            Some(PowerSource::UsbC(100)),
+            PowerSource::Battery,
+            None,
+            &cfg
+        ),
         None
     );
     assert_eq!(
@@ -376,7 +400,12 @@ fn test_keyboard_lighting_action_for_ac_and_battery_transitions() {
 
     // AC -> Battery applies battery color & brightness
     assert_eq!(
-        keyboard_action_for_transition(Some(PowerSource::UsbC(100)), PowerSource::Battery, None, &cfg),
+        keyboard_action_for_transition(
+            Some(PowerSource::UsbC(100)),
+            PowerSource::Battery,
+            None,
+            &cfg
+        ),
         Some(KeyboardLightingAction {
             set_effect: Some(KeyboardEffect::Static {
                 color: Rgb::new(0xff, 0x88, 0x00)

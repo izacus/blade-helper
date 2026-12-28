@@ -288,8 +288,9 @@ mod slint_drag_tests {
             //    while the Windows Dynamic Lighting link is visible and clickable
             ui.set_dynamic_lighting_enabled(true);
             ui.set_kbd_effect_uses_color2(false);
-            ui.window()
-                .dispatch_event(WindowEvent::PointerMoved { position: color1_pos });
+            ui.window().dispatch_event(WindowEvent::PointerMoved {
+                position: color1_pos,
+            });
             ui.window().dispatch_event(WindowEvent::PointerPressed {
                 position: color1_pos,
                 button: PointerEventButton::Left,
@@ -337,8 +338,9 @@ mod slint_drag_tests {
                 1,
                 "Windows Dynamic Lighting link must be hidden when Dynamic Lighting is disabled"
             );
-            ui.window()
-                .dispatch_event(WindowEvent::PointerMoved { position: color1_pos });
+            ui.window().dispatch_event(WindowEvent::PointerMoved {
+                position: color1_pos,
+            });
             ui.window().dispatch_event(WindowEvent::PointerPressed {
                 position: color1_pos,
                 button: PointerEventButton::Left,
@@ -355,8 +357,9 @@ mod slint_drag_tests {
 
             // 3. Dual-color effect (e.g. Breathing / Starlight) -> splits right 50% into Color 1 and Color 2
             ui.set_kbd_effect_uses_color2(true);
-            ui.window()
-                .dispatch_event(WindowEvent::PointerMoved { position: color2_pos });
+            ui.window().dispatch_event(WindowEvent::PointerMoved {
+                position: color2_pos,
+            });
             ui.window().dispatch_event(WindowEvent::PointerPressed {
                 position: color2_pos,
                 button: PointerEventButton::Left,

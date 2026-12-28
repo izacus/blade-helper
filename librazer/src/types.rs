@@ -516,13 +516,10 @@ impl TryFrom<&[u8]> for ChargerInfo {
     type Error = RazerError;
 
     fn try_from(bytes: &[u8]) -> Result<Self, Self::Error> {
-        let raw_code = bytes
-            .first()
-            .copied()
-            .ok_or(RazerError::InvalidDataSize {
-                expected: 1,
-                actual: 0,
-            })?;
+        let raw_code = bytes.first().copied().ok_or(RazerError::InvalidDataSize {
+            expected: 1,
+            actual: 0,
+        })?;
         let recommended = bytes
             .get(1)
             .copied()
@@ -1153,7 +1150,10 @@ mod tests {
             assert_eq!(ps.to_string(), format!("AC {}W", watts));
         }
 
-        assert_eq!(ChargerTier::ALL.len(), expected_usbc.len() + expected_ac.len());
+        assert_eq!(
+            ChargerTier::ALL.len(),
+            expected_usbc.len() + expected_ac.len()
+        );
 
         // Battery
         let bat = PowerSource::from(0x00);

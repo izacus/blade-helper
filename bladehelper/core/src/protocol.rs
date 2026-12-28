@@ -1,7 +1,7 @@
 use crate::config::DaemonConfig;
 use librazer::types::{
-    BatteryChargeLimit, CpuBoost, FanMode, FnKeyMode, GpuBoost, KeyboardEffect,
-    KeyboardEffectKind, LogoMode, MaxFanSpeedMode, OneTimeCharge, PerfMode, PowerSource, Rgb,
+    BatteryChargeLimit, CpuBoost, FanMode, FnKeyMode, GpuBoost, KeyboardEffect, KeyboardEffectKind,
+    LogoMode, MaxFanSpeedMode, OneTimeCharge, PerfMode, PowerSource, Rgb,
 };
 use serde::{Deserialize, Serialize};
 

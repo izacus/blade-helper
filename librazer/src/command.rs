@@ -777,29 +777,30 @@ pub fn probe_keyboard_effects(
     }
 
     let probe_color = Rgb::new(0, 0, 0);
-    let probe_protocol = |proto: MatrixProtocol| -> std::result::Result<Vec<KeyboardEffectKind>, ()> {
-        let mut supported = Vec::new();
-        for kind in KeyboardEffectKind::ALL {
-            let eff = KeyboardEffect::from_kind_and_color(kind, probe_color);
-            let mut attempt = send_keyboard_effect_internal(device, proto, eff, false);
-            if matches!(attempt, Err(RazerError::DeviceBusy)) {
-                std::thread::sleep(std::time::Duration::from_millis(15));
-                attempt = send_keyboard_effect_internal(device, proto, eff, false);
-            }
-            match attempt {
-                Ok(()) => supported.push(kind),
-                Err(RazerError::CommandNotSupported | RazerError::CommandFailed) => {}
-                Err(e) => {
-                    debug!(
-                        "Aborting {:?} keyboard effect probe on transient error for {:?}: {}",
-                        proto, kind, e
-                    );
-                    return Err(());
+    let probe_protocol =
+        |proto: MatrixProtocol| -> std::result::Result<Vec<KeyboardEffectKind>, ()> {
+            let mut supported = Vec::new();
+            for kind in KeyboardEffectKind::ALL {
+                let eff = KeyboardEffect::from_kind_and_color(kind, probe_color);
+                let mut attempt = send_keyboard_effect_internal(device, proto, eff, false);
+                if matches!(attempt, Err(RazerError::DeviceBusy)) {
+                    std::thread::sleep(std::time::Duration::from_millis(15));
+                    attempt = send_keyboard_effect_internal(device, proto, eff, false);
+                }
+                match attempt {
+                    Ok(()) => supported.push(kind),
+                    Err(RazerError::CommandNotSupported | RazerError::CommandFailed) => {}
+                    Err(e) => {
+                        debug!(
+                            "Aborting {:?} keyboard effect probe on transient error for {:?}: {}",
+                            proto, kind, e
+                        );
+                        return Err(());
+                    }
                 }
             }
-        }
-        Ok(supported)
-    };
+            Ok(supported)
+        };
 
     let mut result = None;
     let standard = probe_protocol(MatrixProtocol::Standard);

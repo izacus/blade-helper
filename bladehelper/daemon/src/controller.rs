@@ -283,7 +283,11 @@ pub fn resolve_cached_keyboard_effects<FProbe>(
     allow_probe: bool,
     cache: &mut HardwareCache,
     probe_effects: FProbe,
-) -> (Option<MatrixProtocol>, Option<Vec<KeyboardEffectKind>>, bool)
+) -> (
+    Option<MatrixProtocol>,
+    Option<Vec<KeyboardEffectKind>>,
+    bool,
+)
 where
     FProbe: FnOnce() -> Option<(MatrixProtocol, Vec<KeyboardEffectKind>)>,
 {
@@ -292,7 +296,8 @@ where
     }
 
     if let Some(entry) = cache.get_valid(model, pid, firmware) {
-        if let (Some(proto), Some(effects)) = (entry.matrix_protocol, entry.keyboard_effects.clone())
+        if let (Some(proto), Some(effects)) =
+            (entry.matrix_protocol, entry.keyboard_effects.clone())
         {
             return (Some(proto), Some(effects), false);
         }
@@ -682,8 +687,8 @@ impl DeviceController {
         } else {
             None
         };
-        let target_mode = transition_target
-            .or_else(|| target_mode_for_drift(current, live_perf, &self.config));
+        let target_mode =
+            transition_target.or_else(|| target_mode_for_drift(current, live_perf, &self.config));
 
         if let Some(target_mode) = target_mode {
             if transition_target.is_some() {
@@ -747,9 +752,12 @@ impl DeviceController {
             }
         }
 
-        if let Some(action) =
-            keyboard_action_for_transition(self.last_power_source, current, active_perf, &self.config)
-        {
+        if let Some(action) = keyboard_action_for_transition(
+            self.last_power_source,
+            current,
+            active_perf,
+            &self.config,
+        ) {
             self.apply_keyboard_action(action, "power transition");
         }
         self.last_power_source = Some(current);
@@ -901,7 +909,8 @@ impl DeviceController {
                 applied_perf_mode = Some(target_mode);
             }
         }
-        let active_perf = applied_perf_mode.or_else(|| command::get_perf_mode(dev).ok().map(|(p, _)| p));
+        let active_perf =
+            applied_perf_mode.or_else(|| command::get_perf_mode(dev).ok().map(|(p, _)| p));
 
         if self.supports(dev, "lid-logo") {
             let current_logo = command::get_logo_mode(dev).ok();
@@ -1155,10 +1164,8 @@ impl DeviceController {
                 &self.config,
             )
         });
-        let supported_keyboard_effects = self
-            .supported_keyboard_effects
-            .clone()
-            .unwrap_or_default();
+        let supported_keyboard_effects =
+            self.supported_keyboard_effects.clone().unwrap_or_default();
 
         Ok(DeviceSnapshot {
             device_name: dev.info.name.to_string(),

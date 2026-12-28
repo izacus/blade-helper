@@ -57,12 +57,8 @@ pub fn is_dynamic_lighting_enabled_for_pid(pid: u16) -> bool {
     use windows_sys::Win32::System::Registry::{HKEY_CURRENT_USER, HKEY_USERS};
 
     if !is_session_zero() {
-        return check_lighting_under_root(
-            HKEY_CURRENT_USER,
-            "Software\\Microsoft\\Lighting",
-            pid,
-        )
-        .unwrap_or(false);
+        return check_lighting_under_root(HKEY_CURRENT_USER, "Software\\Microsoft\\Lighting", pid)
+            .unwrap_or(false);
     }
 
     // Session 0 (LocalSystem Windows Service): prefer the active console user's hive.
@@ -317,8 +313,12 @@ mod tests {
     fn test_is_interactive_user_sid() {
         assert!(is_interactive_user_sid("S-1-5-21-123456-7890-1001"));
         assert!(is_interactive_user_sid("S-1-12-1-123456-7890-1001"));
-        assert!(!is_interactive_user_sid("S-1-5-21-123456-7890-1001_Classes"));
-        assert!(!is_interactive_user_sid("S-1-12-1-123456-7890-1001_Classes"));
+        assert!(!is_interactive_user_sid(
+            "S-1-5-21-123456-7890-1001_Classes"
+        ));
+        assert!(!is_interactive_user_sid(
+            "S-1-12-1-123456-7890-1001_Classes"
+        ));
         assert!(!is_interactive_user_sid(".DEFAULT"));
         assert!(!is_interactive_user_sid("S-1-5-18"));
     }

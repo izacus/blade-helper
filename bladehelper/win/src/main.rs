@@ -146,7 +146,10 @@ mod app {
                     lpszClassName: class_name.as_ptr(),
                 };
                 if RegisterClassW(&wc) == 0 {
-                    warn!("RegisterClassW for ShutdownWindow failed: {}", GetLastError());
+                    warn!(
+                        "RegisterClassW for ShutdownWindow failed: {}",
+                        GetLastError()
+                    );
                     return None;
                 }
                 let hwnd = CreateWindowExW(
@@ -164,7 +167,10 @@ mod app {
                     std::ptr::null(),
                 );
                 if hwnd.is_null() {
-                    warn!("CreateWindowExW for ShutdownWindow failed: {}", GetLastError());
+                    warn!(
+                        "CreateWindowExW for ShutdownWindow failed: {}",
+                        GetLastError()
+                    );
                     UnregisterClassW(class_name.as_ptr(), std::ptr::null_mut());
                     return None;
                 }
@@ -868,14 +874,8 @@ mod app {
             }
             CACHED_KBD_EFFECTS.with(|slot| *slot.borrow_mut() = effects.clone());
 
-            let active_kind = snap
-                .keyboard_effect
-                .map(|e| e.kind())
-                .unwrap_or(effects[0]);
-            let active_idx = effects
-                .iter()
-                .position(|&k| k == active_kind)
-                .unwrap_or(0);
+            let active_kind = snap.keyboard_effect.map(|e| e.kind()).unwrap_or(effects[0]);
+            let active_idx = effects.iter().position(|&k| k == active_kind).unwrap_or(0);
             if ui.get_kbd_effect_index() != active_idx as i32 {
                 ui.set_kbd_effect_index(active_idx as i32);
             }
@@ -1301,7 +1301,9 @@ mod app {
             ui.on_kbd_effect_selected(move |idx| {
                 let kind = CACHED_KBD_EFFECTS.with(|slot| {
                     let list = slot.borrow();
-                    list.get(idx as usize).copied().unwrap_or(KeyboardEffectKind::Static)
+                    list.get(idx as usize)
+                        .copied()
+                        .unwrap_or(KeyboardEffectKind::Static)
                 });
                 let color1 = SELECTED_KBD_COLOR.with(|slot| slot.get());
                 let color2 = SELECTED_KBD_COLOR2.with(|slot| slot.get());
@@ -1313,7 +1315,11 @@ mod app {
                     w.set_kbd_effect_uses_speed(kind.uses_speed());
                     w.set_kbd_effect_uses_direction(kind == KeyboardEffectKind::Wave);
                     w.set_kbd_effect_speed_index(speed_to_index(speed));
-                    w.set_kbd_wave_direction(if direction == WaveDirection::Left { 0 } else { 1 });
+                    w.set_kbd_wave_direction(if direction == WaveDirection::Left {
+                        0
+                    } else {
+                        1
+                    });
                 }
                 let effect = build_effect_from_ui_state(kind, color1, color2, speed, direction);
                 send_and_update(Request::SetKeyboardEffect { effect });
@@ -1352,8 +1358,7 @@ mod app {
                     })
                     .unwrap_or(KeyboardEffectKind::Static);
                 if kind.uses_speed() {
-                    let effect =
-                        build_effect_from_ui_state(kind, color1, color2, speed, direction);
+                    let effect = build_effect_from_ui_state(kind, color1, color2, speed, direction);
                     send_and_update(Request::SetKeyboardEffect { effect });
                 }
             });
@@ -1414,8 +1419,7 @@ mod app {
                 let spawn_res = std::thread::Builder::new()
                     .name("color-picker".to_string())
                     .spawn(move || {
-                        let picked =
-                            color_picker::pick_color(initial, anchor_rect, return_hwnd);
+                        let picked = color_picker::pick_color(initial, anchor_rect, return_hwnd);
                         let delivered = slint::invoke_from_event_loop(move || {
                             let h = find_own_bladehelper_hwnd();
                             if !h.is_null() {
@@ -1433,9 +1437,8 @@ mod app {
                             if PICKER_CANCEL_SEQ.load(Ordering::Acquire) != cancel_epoch {
                                 return;
                             }
-                            let dl_now = CACHED_SNAPSHOT.with(|slot| {
-                                slot.borrow().as_ref().is_some_and(|(_, _, dl)| *dl)
-                            });
+                            let dl_now = CACHED_SNAPSHOT
+                                .with(|slot| slot.borrow().as_ref().is_some_and(|(_, _, dl)| *dl));
                             if dl_now {
                                 return;
                             }

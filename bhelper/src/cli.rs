@@ -5,9 +5,12 @@ use librazer::types::{
 };
 
 fn parse_effect_speed(s: &str) -> Result<u8, String> {
-    let val: u8 = s
-        .parse()
-        .map_err(|_| format!("Invalid speed '{}': expected 1 (fast), 2 (medium), or 3 (slow)", s))?;
+    let val: u8 = s.parse().map_err(|_| {
+        format!(
+            "Invalid speed '{}': expected 1 (fast), 2 (medium), or 3 (slow)",
+            s
+        )
+    })?;
     if !(1..=3).contains(&val) {
         return Err(format!(
             "Speed must be between 1 (fast) and 3 (slow), got {}",
@@ -441,8 +444,24 @@ mod tests {
             }
         ));
 
-        assert!(Cli::try_parse_from(["bhelper", "set", "keyboard-effect", "reactive", "--speed", "0"]).is_err());
-        assert!(Cli::try_parse_from(["bhelper", "set", "keyboard-effect", "reactive", "--speed", "4"]).is_err());
+        assert!(Cli::try_parse_from([
+            "bhelper",
+            "set",
+            "keyboard-effect",
+            "reactive",
+            "--speed",
+            "0"
+        ])
+        .is_err());
+        assert!(Cli::try_parse_from([
+            "bhelper",
+            "set",
+            "keyboard-effect",
+            "reactive",
+            "--speed",
+            "4"
+        ])
+        .is_err());
     }
 
     #[test]

@@ -176,7 +176,7 @@ impl DaemonConfig {
 
     /// Saves config to `path`, creating parent directories, rejecting reparse points/symlinks,
     /// and restricting permissions so other services and unprivileged users cannot read or modify it.
-    pub fn save_to(&self, path: &PathBuf) -> std::io::Result<()> {
+    pub fn save_to(&self, path: &Path) -> std::io::Result<()> {
         save_toml_restricted(self, path)
     }
 
