@@ -1,0 +1,348 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>BladeHelper — Lightweight Control for Razer Blade Laptops</title>
+  <meta
+    name="description"
+    content="Lightweight, open-source control tool for Razer Blade laptops on Windows and Linux. Manage performance modes, fans, battery charge limits, display refresh rate, and lighting."
+  />
+  <link rel="icon" type="image/png" href="assets/icon.png" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap"
+    rel="stylesheet"
+  />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="accent-bar" aria-hidden="true"></div>
+
+  <header class="site-header">
+    <div class="container header-inner">
+      <a href="#" class="brand">
+        <img src="assets/icon.png" alt="" class="brand-icon" width="28" height="28" />
+        <span class="brand-name">BladeHelper</span>
+      </a>
+      <nav class="site-nav" aria-label="Primary">
+        <a href="#features">Features</a>
+        <a href="#laptops">Laptops</a>
+        <a href="#linux">Linux CLI</a>
+        <a href="#verify">Verify</a>
+        <a href="https://github.com/izacus/blade-helper" target="_blank" rel="noopener noreferrer">GitHub</a>
+      </nav>
+    </div>
+  </header>
+
+  <main>
+    <section class="hero">
+      <div class="container">
+        <p class="eyebrow">Windows &amp; Linux &middot; Open Source</p>
+        <h1>BladeHelper</h1>
+        <p class="lead">
+          A lightweight control tool for Razer Blade laptops. Works on Windows and Linux.
+          Fast, open-source, and zero idle polling.
+        </p>
+
+        <div class="actions">
+          <a
+            href="https://github.com/izacus/blade-helper/releases/latest"
+            class="btn btn-primary"
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            Download for Windows (.msi)
+          </a>
+          <a href="#linux" class="btn btn-secondary">Linux CLI</a>
+          <a
+            href="https://github.com/izacus/blade-helper"
+            class="btn btn-ghost"
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            GitHub &rarr;
+          </a>
+        </div>
+
+        <figure class="screenshot-frame">
+          <img
+            src="assets/screenshot.png"
+            alt="BladeHelper Windows system tray interface showing plugged-in and battery profiles, fan control, battery charge limit, display refresh rate, keyboard lighting, and lid logo controls"
+            width="340"
+            height="680"
+          />
+          <figcaption>BladeHelper Windows tray app on a Razer Blade 14&quot; (2025).</figcaption>
+        </figure>
+      </div>
+    </section>
+
+    <section id="features" class="section">
+      <div class="container">
+        <h2>Features</h2>
+        <p class="section-intro">
+          Direct USB HID control for your laptop&apos;s embedded controller. Built to replace heavy vendor software.
+        </p>
+
+        <ul class="feature-list">
+          <li>
+            <strong>Zero idle polling.</strong>
+            The Windows background service reacts to power and wake events instead of polling USB.
+          </li>
+          <li>
+            <strong>Separate AC and battery profiles.</strong>
+            Configure Silent, Balanced, Performance, or Custom on AC, and Battery Saver or Balanced on battery.
+          </li>
+          <li>
+            <strong>Fan control.</strong>
+            Switch between Auto, manual RPM targets, or Max Fan speed in Custom mode.
+          </li>
+          <li>
+            <strong>Battery charge limit.</strong>
+            Cap charging from 50% to 80%, run a one-time 100% top-up, and read battery health and live wattage.
+          </li>
+          <li>
+            <strong>Display refresh rate.</strong>
+            Toggle between 60 Hz, max refresh rate, and Windows 11 Dynamic Refresh Rate.
+          </li>
+          <li>
+            <strong>Keyboard and lid lighting.</strong>
+            Adjust backlight brightness, hardware RGB effects, top Fn key row, and lid logo mode.
+          </li>
+          <li>
+            <strong>Native Windows 11 tray UI.</strong>
+            Matches light or dark mode, system accent color, and per-monitor DPI scaling.
+          </li>
+          <li>
+            <strong>Cross-platform CLI.</strong>
+            Use <code>bhelper</code> on Linux and Windows for terminal control and scripting.
+          </li>
+        </ul>
+      </div>
+    </section>
+
+    <section id="laptops" class="section">
+      <div class="container">
+        <h2>Compatible Laptops</h2>
+        <p class="section-intro">
+          Currently supported Razer Blade models. Available controls depend on each model&apos;s hardware.
+        </p>
+
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th scope="col">Model</th>
+                <th scope="col">Model Number</th>
+                <th scope="col">Supported Features</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>Razer Blade 15&quot; (2019)</td>
+                <td><code>RZ09-03017</code></td>
+                <td>Performance, Fan, Keyboard, Lights Always On</td>
+              </tr>
+              <tr>
+                <td>Razer Blade 14&quot; (2022)</td>
+                <td><code>RZ09-0427</code></td>
+                <td>Performance, Fan, Keyboard, Logo, Battery Care, Lights Always On</td>
+              </tr>
+              <tr>
+                <td>Razer Blade 15&quot; (2022)</td>
+                <td><code>RZ09-0421</code></td>
+                <td>Performance, Fan, Keyboard, Logo, Battery Care, Lights Always On</td>
+              </tr>
+              <tr>
+                <td>Razer Blade 17&quot; (2022)</td>
+                <td><code>RZ09-0423</code></td>
+                <td>Performance, Fan, Keyboard, Logo, Battery Care, Lights Always On</td>
+              </tr>
+              <tr>
+                <td>Razer Blade 14&quot; (2023)</td>
+                <td><code>RZ09-0482</code></td>
+                <td>Performance, Fan, Keyboard, Battery Care, Lights Always On</td>
+              </tr>
+              <tr>
+                <td>Razer Blade 15&quot; (2023)</td>
+                <td><code>RZ09-0485</code></td>
+                <td>Performance, Fan, Keyboard, Logo, Battery Care, Lights Always On</td>
+              </tr>
+              <tr>
+                <td>Razer Blade 16&quot; (2023)</td>
+                <td><code>RZ09-0483</code></td>
+                <td>Performance, Fan, Keyboard, Logo, Battery Care, Lights Always On</td>
+              </tr>
+              <tr>
+                <td>Razer Blade 18&quot; (2023)</td>
+                <td><code>RZ09-0484</code></td>
+                <td>Performance, Fan, Keyboard, Logo, Battery Care, Lights Always On</td>
+              </tr>
+              <tr>
+                <td>Razer Blade 14&quot; (2024)</td>
+                <td><code>RZ09-0508</code></td>
+                <td>Performance, Fan, Keyboard, Battery Care, Lights Always On</td>
+              </tr>
+              <tr>
+                <td>Razer Blade 16&quot; (2024)</td>
+                <td><code>RZ09-0510</code></td>
+                <td>Performance, Fan, Keyboard, Logo, Battery Care, Lights Always On</td>
+              </tr>
+              <tr>
+                <td>Razer Blade 18&quot; (2024)</td>
+                <td><code>RZ09-0509</code></td>
+                <td>Performance, Fan, Keyboard, Logo, Battery Care, Lights Always On</td>
+              </tr>
+              <tr>
+                <td>Razer Blade 14&quot; (2025)</td>
+                <td><code>RZ09-0530</code></td>
+                <td>Performance, Fan, Keyboard, Keyboard RGB, Fn Key Row, Logo, Battery Care, Charger</td>
+              </tr>
+              <tr>
+                <td>Razer Blade 16&quot; (2025)</td>
+                <td><code>RZ09-0528</code></td>
+                <td>Performance, Fan, Keyboard, Logo, Battery Care</td>
+              </tr>
+              <tr>
+                <td>Razer Blade 18&quot; (2025)</td>
+                <td><code>RZ09-0529</code></td>
+                <td>Performance, Fan, Keyboard, Logo, Battery Care</td>
+              </tr>
+              <tr>
+                <td>Razer Blade 16&quot; (2026)</td>
+                <td><code>RZ09-0581</code></td>
+                <td>Performance, Fan, Keyboard, Logo, Battery Care</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <section id="linux" class="section">
+      <div class="container">
+        <h2>Linux Support</h2>
+        <p class="section-intro">
+          Linux is supported via the <code>bhelper</code> CLI. Every hardware feature is available from the terminal, with optional JSON output for scripts.
+        </p>
+
+        <div class="code-card">
+          <div class="code-header">
+            <span>bhelper examples</span>
+            <button type="button" class="copy-btn" data-copy-target="bhelper-examples">Copy</button>
+          </div>
+          <pre id="bhelper-examples"><code><span class="c"># Show all current settings and battery health</span>
+bhelper status
+bhelper get battery-health
+
+<span class="c"># Set performance mode and custom CPU/GPU boost</span>
+bhelper set perf silent
+bhelper set perf custom
+bhelper set cpu high
+bhelper set gpu medium
+
+<span class="c"># Set manual fan speed (RPM) and battery charge limit</span>
+bhelper set fan manual 3500
+bhelper set battery-care enable --limit 75
+
+<span class="c"># Control keyboard brightness, RGB effect, Fn row, and lid logo</span>
+bhelper set keyboard 128
+bhelper set keyboard-effect static --color "#44d62c"
+bhelper set fn-key multimedia
+bhelper set logo off
+
+<span class="c"># Output JSON for scripts and status bars</span>
+bhelper --json status</code></pre>
+        </div>
+
+        <p class="sub-note">
+          Download the prebuilt <code>bhelper</code> Linux binary from
+          <a href="https://github.com/izacus/blade-helper/releases/latest" target="_blank" rel="noopener noreferrer">GitHub Releases</a>
+          (or build with <code>cargo install --path bhelper</code>). Install
+          <a href="https://github.com/izacus/blade-helper/blob/main/99-razer.rules" target="_blank" rel="noopener noreferrer"><code>99-razer.rules</code></a>
+          to run without root:
+        </p>
+
+        <div class="code-card code-card-compact">
+          <div class="code-header">
+            <span>udev permissions</span>
+            <button type="button" class="copy-btn" data-copy-target="udev-setup">Copy</button>
+          </div>
+          <pre id="udev-setup"><code>sudo cp 99-razer.rules /etc/udev/rules.d/
+sudo udevadm control --reload-rules &amp;&amp; sudo udevadm trigger</code></pre>
+        </div>
+      </div>
+    </section>
+
+    <section id="verify" class="section">
+      <div class="container">
+        <h2>Model Verification</h2>
+
+        <div class="verify-box">
+          <p class="verify-headline">
+            Please open an issue with probe results for your model to be verified!
+          </p>
+          <p class="verify-body">
+            Run the read-only probe command on Windows or Linux. It detects your USB PID,
+            firmware version, fan limits, and supported features. Paste the printed snippet into a GitHub issue.
+          </p>
+
+          <div class="code-card code-card-compact">
+            <div class="code-header">
+              <span>Run on Windows or Linux</span>
+              <button type="button" class="copy-btn" data-copy-target="probe-cmd">Copy</button>
+            </div>
+            <pre id="probe-cmd"><code>bhelper probe-device</code></pre>
+          </div>
+
+          <div class="verify-actions">
+            <a
+              href="https://github.com/izacus/blade-helper/issues/new?title=Model%20verification%3A%20Razer%20Blade"
+              class="btn btn-primary"
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              Open Verification Issue
+            </a>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <p>
+        <strong>BladeHelper</strong> &middot; Source under MIT License &middot; Windows MSI under GPL-3.0
+      </p>
+      <p class="footer-links">
+        <a href="https://github.com/izacus/blade-helper" target="_blank" rel="noopener noreferrer">GitHub</a>
+        <a href="https://github.com/izacus/blade-helper/releases/latest" target="_blank" rel="noopener noreferrer">Releases</a>
+        <a href="https://github.com/izacus/blade-helper/issues" target="_blank" rel="noopener noreferrer">Issues</a>
+      </p>
+    </div>
+  </footer>
+
+  <script>
+    document.querySelectorAll('.copy-btn').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const target = document.getElementById(btn.dataset.copyTarget);
+        if (!target) return;
+        try {
+          await navigator.clipboard.writeText(target.innerText.trim());
+          const prev = btn.textContent;
+          btn.textContent = 'Copied';
+          btn.classList.add('copied');
+          setTimeout(() => {
+            btn.textContent = prev;
+            btn.classList.remove('copied');
+          }, 1600);
+        } catch (_) {
+          btn.textContent = 'Failed';
+        }
+      });
+    });
+  </script>
+</body>
+</html>
