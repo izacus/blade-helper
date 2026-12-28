@@ -1,7 +1,8 @@
-import { CheckBox, ScrollView, Slider } from "std-widgets.slint";
+import { CheckBox, ComboBox, ScrollView, Slider } from "std-widgets.slint";
 import { Theme } from "theme.slint";
 import {
     BatteryLimitSlider,
+    ColorPickerButton,
     ModeTile,
     PillButton,
     SectionCard,
@@ -41,6 +42,7 @@ export component MainWindow inherits Window {
     in property <bool> has-battery-care: true;
     in property <bool> has-keyboard-section: true;
     in property <bool> has-kbd-backlight: true;
+    in property <bool> has-kbd-rgb: false;
     in property <bool> has-fn-key-row: true;
     in property <bool> has-lid-logo: true;
 
@@ -80,6 +82,20 @@ export component MainWindow inherits Window {
 
     // Keyboard & lighting
     in-out property <int> keyboard-brightness: 128;
+    in property <bool> dynamic-lighting-enabled: false;
+    in property <bool> modal-picker-open: false;
+    in property <[string]> kbd-effect-names: ["Static"];
+    in-out property <int> kbd-effect-index: 0;
+    in-out property <color> kbd-color: #44d62c;
+    in property <string> kbd-color-text: "#44d62c";
+    in-out property <color> kbd-color2: #000000;
+    in property <string> kbd-color2-text: "Off";
+    in property <bool> kbd-effect-uses-color: true;
+    in property <bool> kbd-effect-uses-color2: false;
+    in property <bool> kbd-effect-uses-speed: false;
+    in property <bool> kbd-effect-uses-direction: false;
+    in-out property <int> kbd-wave-direction: 1; // 0=Left, 1=Right
+    in-out property <int> kbd-effect-speed-index: 1; // 0=Fast (1), 1=Medium (2), 2=Slow (3)
     in-out property <int> fn-key-index: 0;  // 0=Function, 1=Multimedia
     in-out property <int> logo-index: 0;    // 0=Off, 1=Static, 2=Breathing
     in-out property <bool> disable-lid-logo-on-battery: false;
@@ -98,6 +114,11 @@ export component MainWindow inherits Window {
     callback battery-care-changed(bool, int);
     callback one-time-charge-toggled(bool);
     callback keyboard-brightness-changed(int);
+    callback kbd-effect-selected(int);
+    callback kbd-color-picker-clicked(int);
+    callback kbd-speed-selected(int);
+    callback kbd-wave-direction-selected(int);
+    callback focus-active-picker();
     callback fn-key-selected(int);
     callback logo-selected(int);
     callback disable-lid-logo-on-battery-toggled(bool);
@@ -110,8 +131,10 @@ export component MainWindow inherits Window {
         root-fs.focus();
     }
 
-    // Global Escape key handler to dismiss the popup cleanly
+    // Global Escape key handler to dismiss the popup cleanly (non-tabbable so no ghost Tab stop)
     root-fs := FocusScope {
+        focus-on-tab-navigation: false;
+        focus-on-click: false;
         key-pressed(event) => {
             if (event.text == Key.Escape) {
                 root.close-clicked();
@@ -155,6 +178,7 @@ export component MainWindow inherits Window {
                             alignment: start;
 
                             Image {
+                                accessible-role: none;
                                 source: @image-url("../assets/tray-icon.png");
                                 width: 24px;
                                 height: 24px;
@@ -186,6 +210,7 @@ export component MainWindow inherits Window {
                         width: 26px;
                         height: 26px;
                         border-radius: 5px;
+                        forward-focus: close-fs;
                         accessible-role: button;
                         accessible-label: "Hide BladeHelper to system tray";
                         accessible-action-default => { root.close-clicked(); }
@@ -637,19 +662,26 @@ export component MainWindow inherits Window {
 
                             if self.height > 1px: VerticalLayout {
                                 padding-top: 4px;
-                                Slider {
-                                    minimum: root.fan-rpm-min;
-                                    maximum: root.fan-rpm-max;
-                                    step: 100;
-                                    value: root.fan-rpm-target;
-                                    enabled: root.connected && root.fan-manual;
-                                    accessible-label: "Manual fan speed in RPM";
-                                    changed(v) => {
-                                        root.fan-rpm-target = Math.round(v / 100) * 100;
-                                    }
-                                    released(v) => {
-                                        root.fan-rpm-target = Math.round(v / 100) * 100;
-                                        root.fan-rpm-changed(root.fan-rpm-target);
+                                Rectangle {
+                                    border-radius: 5px;
+                                    border-width: fan-slider.has-focus ? 2px : 0px;
+                                    border-color: Theme.focus-ring;
+
+                                    fan-slider := Slider {
+                                        width: 100%;
+                                        minimum: root.fan-rpm-min;
+                                        maximum: root.fan-rpm-max;
+                                        step: 100;
+                                        value: root.fan-rpm-target;
+                                        enabled: root.connected && root.fan-manual;
+                                        accessible-label: "Manual fan speed in RPM";
+                                        changed(v) => {
+                                            root.fan-rpm-target = Math.round(v / 100) * 100;
+                                        }
+                                        released(v) => {
+                                            root.fan-rpm-target = Math.round(v / 100) * 100;
+                                            root.fan-rpm-changed(root.fan-rpm-target);
+                                        }
                                     }
                                 }
                             }
@@ -794,20 +826,27 @@ export component MainWindow inherits Window {
                             right-text: root.has-kbd-backlight ? (Math.round(root.keyboard-brightness * 100 / 255) + "%") : "";
                         }
 
-                        if root.has-kbd-backlight: Slider {
-                            minimum: 0;
-                            maximum: 255;
-                            step: 13;
-                            value: root.keyboard-brightness;
-                            enabled: root.connected;
-                            accessible-label: "Keyboard backlight brightness";
-                            accessible-value: Math.round(root.keyboard-brightness * 100 / 255) + "%";
-                            changed(v) => {
-                                root.keyboard-brightness = Math.round(v);
-                            }
-                            released(v) => {
-                                root.keyboard-brightness = Math.round(v);
-                                root.keyboard-brightness-changed(root.keyboard-brightness);
+                        if root.has-kbd-backlight: Rectangle {
+                            border-radius: 5px;
+                            border-width: kbd-slider.has-focus ? 2px : 0px;
+                            border-color: Theme.focus-ring;
+
+                            kbd-slider := Slider {
+                                width: 100%;
+                                minimum: 0;
+                                maximum: 255;
+                                step: 13;
+                                value: root.keyboard-brightness;
+                                enabled: root.connected;
+                                accessible-label: "Keyboard backlight brightness";
+                                accessible-value: Math.round(root.keyboard-brightness * 100 / 255) + "%";
+                                changed(v) => {
+                                    root.keyboard-brightness = Math.round(v);
+                                }
+                                released(v) => {
+                                    root.keyboard-brightness = Math.round(v);
+                                    root.keyboard-brightness-changed(root.keyboard-brightness);
+                                }
                             }
                         }
 
@@ -840,14 +879,205 @@ export component MainWindow inherits Window {
                             }
                         }
 
-                        HorizontalLayout {
+                        if root.has-kbd-rgb: HorizontalLayout {
+                            spacing: 7px;
+
+                            Text {
+                                text: "Color";
+                                font-size: 12px;
+                                color: root.dynamic-lighting-enabled ? Theme.fg-disabled : Theme.fg-muted;
+                                vertical-alignment: center;
+                                width: 56px;
+                            }
+
+                            HorizontalLayout {
+                                horizontal-stretch: 1;
+                                spacing: 7px;
+
+                                // Left 50%: Effect dropdown with WCAG 1.4.11 >= 3:1 contrast border
+                                Rectangle {
+                                    horizontal-stretch: 1;
+                                    min-width: 0px;
+                                    preferred-width: 0px;
+                                    height: 28px;
+                                    border-radius: 5px;
+                                    border-width: 1px;
+                                    border-color: (root.connected && !root.dynamic-lighting-enabled)
+                                        ? Theme.control-border
+                                        : Theme.border;
+
+                                    ComboBox {
+                                        width: 100%;
+                                        height: 28px;
+                                        model: root.kbd-effect-names;
+                                        current-index <=> root.kbd-effect-index;
+                                        enabled: root.connected && !root.dynamic-lighting-enabled && root.kbd-effect-names.length > 0;
+                                        accessible-label: "Keyboard lighting effect";
+                                        accessible-description: root.dynamic-lighting-enabled
+                                            ? "Disabled while Windows Dynamic Lighting is active"
+                                            : "";
+                                        selected => {
+                                            root.kbd-effect-selected(self.current-index);
+                                        }
+                                    }
+                                }
+
+                                // Right 50%: Collapsed color squares (+ speed edit box or Wave direction)
+                                Rectangle {
+                                    horizontal-stretch: 1;
+                                    min-width: 0px;
+                                    preferred-width: 0px;
+                                    height: 28px;
+
+                                    HorizontalLayout {
+                                        width: 100%;
+                                        height: 100%;
+                                        spacing: 5px;
+
+                                        if root.kbd-effect-uses-direction: PillButton {
+                                            horizontal-stretch: 1;
+                                            min-width: 0px;
+                                            preferred-width: 0px;
+                                            label: "← Left";
+                                            accessible-name: "Wave direction: Left";
+                                            height: 28px;
+                                            active: root.kbd-wave-direction == 0;
+                                            active-border: Theme.accent;
+                                            active-fill: Theme.tint-accent;
+                                            enabled: root.connected && !root.dynamic-lighting-enabled;
+                                            clicked => {
+                                                root.kbd-wave-direction = 0;
+                                                root.kbd-wave-direction-selected(0);
+                                            }
+                                        }
+
+                                        if root.kbd-effect-uses-direction: PillButton {
+                                            horizontal-stretch: 1;
+                                            min-width: 0px;
+                                            preferred-width: 0px;
+                                            label: "Right →";
+                                            accessible-name: "Wave direction: Right";
+                                            height: 28px;
+                                            active: root.kbd-wave-direction == 1;
+                                            active-border: Theme.accent;
+                                            active-fill: Theme.tint-accent;
+                                            enabled: root.connected && !root.dynamic-lighting-enabled;
+                                            clicked => {
+                                                root.kbd-wave-direction = 1;
+                                                root.kbd-wave-direction-selected(1);
+                                            }
+                                        }
+
+                                        if !root.kbd-effect-uses-direction && !root.kbd-effect-uses-speed: ColorPickerButton {
+                                            horizontal-stretch: 1;
+                                            min-width: 0px;
+                                            preferred-width: 0px;
+                                            swatch-color: root.kbd-color;
+                                            color-text: root.kbd-color-text;
+                                            accessible-name: root.kbd-effect-uses-color2
+                                                ? "Primary keyboard RGB color"
+                                                : "Keyboard RGB color";
+                                            accessible-desc: root.dynamic-lighting-enabled
+                                                ? "Disabled while Windows Dynamic Lighting is active"
+                                                : (!root.kbd-effect-uses-color ? "Not used by the selected effect" : "");
+                                            height: 28px;
+                                            enabled: root.connected && !root.dynamic-lighting-enabled && root.kbd-effect-uses-color;
+                                            clicked => {
+                                                root.kbd-color-picker-clicked(0);
+                                            }
+                                        }
+
+                                        if !root.kbd-effect-uses-direction && !root.kbd-effect-uses-speed && root.kbd-effect-uses-color2: ColorPickerButton {
+                                            horizontal-stretch: 1;
+                                            min-width: 0px;
+                                            preferred-width: 0px;
+                                            swatch-color: root.kbd-color2;
+                                            color-text: root.kbd-color2-text;
+                                            accessible-name: "Secondary keyboard RGB color";
+                                            accessible-desc: root.dynamic-lighting-enabled
+                                                ? "Disabled while Windows Dynamic Lighting is active"
+                                                : "Pick black for single-color mode";
+                                            height: 28px;
+                                            enabled: root.connected && !root.dynamic-lighting-enabled && root.kbd-effect-uses-color;
+                                            clicked => {
+                                                root.kbd-color-picker-clicked(1);
+                                            }
+                                        }
+
+                                        if root.kbd-effect-uses-speed: ColorPickerButton {
+                                            width: 28px;
+                                            height: 28px;
+                                            swatch-color: root.kbd-color;
+                                            color-text: root.kbd-color-text;
+                                            accessible-name: root.kbd-effect-uses-color2
+                                                ? "Primary keyboard RGB color"
+                                                : "Keyboard RGB color";
+                                            accessible-desc: root.dynamic-lighting-enabled
+                                                ? "Disabled while Windows Dynamic Lighting is active"
+                                                : "";
+                                            enabled: root.connected && !root.dynamic-lighting-enabled && root.kbd-effect-uses-color;
+                                            clicked => {
+                                                root.kbd-color-picker-clicked(0);
+                                            }
+                                        }
+
+                                        if root.kbd-effect-uses-speed && root.kbd-effect-uses-color2: ColorPickerButton {
+                                            width: 28px;
+                                            height: 28px;
+                                            swatch-color: root.kbd-color2;
+                                            color-text: root.kbd-color2-text;
+                                            accessible-name: "Secondary keyboard RGB color";
+                                            accessible-desc: root.dynamic-lighting-enabled
+                                                ? "Disabled while Windows Dynamic Lighting is active"
+                                                : "Pick black for single-color mode";
+                                            enabled: root.connected && !root.dynamic-lighting-enabled && root.kbd-effect-uses-color;
+                                            clicked => {
+                                                root.kbd-color-picker-clicked(1);
+                                            }
+                                        }
+
+                                        if root.kbd-effect-uses-speed: Rectangle {
+                                            horizontal-stretch: 1;
+                                            min-width: 0px;
+                                            preferred-width: 0px;
+                                            height: 28px;
+                                            border-radius: 5px;
+                                            border-width: 1px;
+                                            border-color: (root.connected && !root.dynamic-lighting-enabled)
+                                                ? Theme.control-border
+                                                : Theme.border;
+
+                                            ComboBox {
+                                                width: 100%;
+                                                height: 28px;
+                                                model: ["Fast", "Medium", "Slow"];
+                                                current-index <=> root.kbd-effect-speed-index;
+                                                enabled: root.connected && !root.dynamic-lighting-enabled;
+                                                accessible-label: "Keyboard effect speed";
+                                                accessible-description: root.dynamic-lighting-enabled
+                                                    ? "Disabled while Windows Dynamic Lighting is active"
+                                                    : "Controls animation speed for Reactive and Starlight effects";
+                                                selected => {
+                                                    root.kbd-speed-selected(self.current-index);
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        if root.has-kbd-rgb: HorizontalLayout {
                             alignment: start;
 
                             Rectangle {
-                                height: 22px;
+                                height: 24px;
                                 border-radius: 4px;
+                                forward-focus: dl-fs;
                                 accessible-role: button;
-                                accessible-label: "Open Windows Dynamic Lighting settings";
+                                accessible-label: root.dynamic-lighting-enabled
+                                    ? "Controlled by Windows Dynamic Lighting — open Windows Dynamic Lighting settings"
+                                    : "Open Windows Dynamic Lighting settings";
                                 accessible-action-default => { root.open-dynamic-lighting(); }
                                 background: dl-touch.pressed ? Theme.tile-pressed
                                     : dl-touch.has-hover ? Theme.tile-hover
@@ -877,7 +1107,10 @@ export component MainWindow inherits Window {
                                     padding-left: 4px;
                                     padding-right: 4px;
                                     Text {
-                                        text: "Keyboard RGB (Windows Dynamic Lighting) ↗";
+                                        accessible-role: none;
+                                        text: root.dynamic-lighting-enabled
+                                            ? "Controlled by Windows Dynamic Lighting ↗"
+                                            : "Windows Dynamic Lighting ↗";
                                         font-size: 11.5px;
                                         color: Theme.accent;
                                         vertical-alignment: center;
@@ -951,11 +1184,26 @@ export component MainWindow inherits Window {
 
                 // Status / error bar (only when connected; offline card displays its own message)
                 if root.connected && root.status-message != "": Text {
+                    accessible-live-region: polite;
                     text: root.status-message;
                     font-size: 11px;
                     color: Theme.error-fg;
                     wrap: word-wrap;
                 }
+                    }
+                }
+            }
+
+            // Click-catcher overlay while the native Windows Color Picker is open so clicks
+            // on BladeHelper raise the picker instead of burying it or mutating controls behind it.
+            if root.modal-picker-open: Rectangle {
+                width: 100%;
+                height: 100%;
+                background: Theme.dark ? #00000044 : #0000001a;
+
+                TouchArea {
+                    clicked => {
+                        root.focus-active-picker();
                     }
                 }
             }

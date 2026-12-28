@@ -1,8 +1,21 @@
 use clap::{Parser, Subcommand, ValueEnum};
 use librazer::types::{
-    BatteryCare, BatteryChargeLimit, CpuBoost, FnKeyMode, GpuBoost, LightsAlwaysOn, LogoMode,
-    MaxFanSpeedMode, OneTimeCharge, PerfMode, Rgb,
+    BatteryCare, BatteryChargeLimit, CpuBoost, FnKeyMode, GpuBoost, KeyboardEffectKind,
+    LightsAlwaysOn, LogoMode, MaxFanSpeedMode, OneTimeCharge, PerfMode, Rgb, WaveDirection,
 };
+
+fn parse_effect_speed(s: &str) -> Result<u8, String> {
+    let val: u8 = s
+        .parse()
+        .map_err(|_| format!("Invalid speed '{}': expected 1 (fast), 2 (medium), or 3 (slow)", s))?;
+    if !(1..=3).contains(&val) {
+        return Err(format!(
+            "Speed must be between 1 (fast) and 3 (slow), got {}",
+            val
+        ));
+    }
+    Ok(val)
+}
 
 fn parse_charge_limit(s: &str) -> Result<u8, String> {
     let val: u8 = s
@@ -105,6 +118,29 @@ pub enum SetCommand {
     KeyboardColor {
         /// Hex RGB color (RRGGBB or #RRGGBB)
         color: Rgb,
+    },
+
+    /// Set hardware keyboard lighting effect (static, breathing, spectrum, wave, reactive, starlight)
+    KeyboardEffect {
+        /// Lighting effect kind
+        #[arg(value_enum)]
+        effect: KeyboardEffectKind,
+
+        /// Primary hex RGB color for color-based effects (default: #44d62c)
+        #[arg(short, long)]
+        color: Option<Rgb>,
+
+        /// Optional secondary hex RGB color for dual-color effects (breathing, starlight)
+        #[arg(long)]
+        color2: Option<Rgb>,
+
+        /// Effect speed / duration for reactive and starlight (1=fast, 2=medium, 3=slow)
+        #[arg(short, long, value_parser = parse_effect_speed)]
+        speed: Option<u8>,
+
+        /// Wave animation direction for wave effect (left or right, default: right)
+        #[arg(short, long, value_enum)]
+        direction: Option<WaveDirection>,
     },
 
     /// Set primary function/multimedia key row mode
@@ -316,6 +352,97 @@ mod tests {
                 }
             }
         ));
+
+        let cli = Cli::try_parse_from([
+            "bhelper",
+            "set",
+            "keyboard-effect",
+            "breathing",
+            "--color",
+            "#44d62c",
+            "--color2",
+            "#0088ff",
+        ])
+        .unwrap();
+        assert!(matches!(
+            cli.command,
+            Commands::Set {
+                setting: SetCommand::KeyboardEffect {
+                    effect: KeyboardEffectKind::Breathing,
+                    color: Some(Rgb {
+                        r: 0x44,
+                        g: 0xd6,
+                        b: 0x2c
+                    }),
+                    color2: Some(Rgb {
+                        r: 0x00,
+                        g: 0x88,
+                        b: 0xff
+                    }),
+                    speed: None,
+                    direction: None,
+                }
+            }
+        ));
+
+        let cli = Cli::try_parse_from([
+            "bhelper",
+            "set",
+            "keyboard-effect",
+            "starlight",
+            "-c",
+            "#ff0080",
+            "--color2",
+            "#00ffff",
+            "--speed",
+            "1",
+        ])
+        .unwrap();
+        assert!(matches!(
+            cli.command,
+            Commands::Set {
+                setting: SetCommand::KeyboardEffect {
+                    effect: KeyboardEffectKind::Starlight,
+                    color: Some(Rgb {
+                        r: 0xff,
+                        g: 0x00,
+                        b: 0x80
+                    }),
+                    color2: Some(Rgb {
+                        r: 0x00,
+                        g: 0xff,
+                        b: 0xff
+                    }),
+                    speed: Some(1),
+                    direction: None,
+                }
+            }
+        ));
+
+        let cli = Cli::try_parse_from([
+            "bhelper",
+            "set",
+            "keyboard-effect",
+            "wave",
+            "--direction",
+            "left",
+        ])
+        .unwrap();
+        assert!(matches!(
+            cli.command,
+            Commands::Set {
+                setting: SetCommand::KeyboardEffect {
+                    effect: KeyboardEffectKind::Wave,
+                    color: None,
+                    color2: None,
+                    speed: None,
+                    direction: Some(WaveDirection::Left),
+                }
+            }
+        ));
+
+        assert!(Cli::try_parse_from(["bhelper", "set", "keyboard-effect", "reactive", "--speed", "0"]).is_err());
+        assert!(Cli::try_parse_from(["bhelper", "set", "keyboard-effect", "reactive", "--speed", "4"]).is_err());
     }
 
     #[test]

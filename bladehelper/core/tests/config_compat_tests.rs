@@ -11,7 +11,7 @@
 //!    `#[serde(alias = "...")]` migration path.
 
 use bladehelper_core::DaemonConfig;
-use librazer::types::{LogoMode, PerfMode};
+use librazer::types::{KeyboardEffect, LogoMode, PerfMode, Rgb};
 use std::path::Path;
 
 /// Frozen config written by pre-lid-logo versions (v0.9.x, original 4 fields only).
@@ -96,6 +96,49 @@ battery_keyboard_brightness = 40
     assert!(!default_toml.contains("battery_keyboard_color"));
     assert!(!default_toml.contains("ac_keyboard_brightness"));
     assert!(!default_toml.contains("battery_keyboard_brightness"));
+    assert!(!default_toml.contains("keyboard_effect"));
+    assert!(!default_toml.contains("mode_keyboard_effects"));
+}
+
+#[test]
+fn compat_keyboard_effect_fields_parse_and_roundtrip() {
+    let effect_toml = r#"
+auto_switch_power_profile = true
+ac_perf_mode = "Balanced"
+battery_perf_mode = "BatterySaver"
+
+[keyboard_effect]
+effect = "breathing"
+color = { r = 68, g = 214, b = 44 }
+
+[ac_keyboard_effect]
+effect = "spectrum"
+
+[mode_keyboard_effects.Performance]
+effect = "static"
+color = { r = 255, g = 0, b = 0 }
+"#;
+    let cfg: DaemonConfig =
+        toml::from_str(effect_toml).expect("keyboard_effect TOML must parse cleanly");
+    assert_eq!(
+        cfg.keyboard_effect,
+        Some(KeyboardEffect::Breathing {
+            color: Rgb::new(68, 214, 44),
+            color2: None,
+        })
+    );
+    assert_eq!(cfg.ac_keyboard_effect, Some(KeyboardEffect::Spectrum));
+    assert_eq!(cfg.battery_keyboard_effect, None);
+    assert_eq!(
+        cfg.mode_keyboard_effects.get(&PerfMode::Performance),
+        Some(&KeyboardEffect::Static {
+            color: Rgb::new(255, 0, 0)
+        })
+    );
+
+    let reserialized = toml::to_string_pretty(&cfg).unwrap();
+    let reparsed: DaemonConfig = toml::from_str(&reserialized).unwrap();
+    assert_eq!(reparsed, cfg);
 }
 
 #[test]

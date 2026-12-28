@@ -1,7 +1,7 @@
 use librazer::battery::BatteryHealth;
 use librazer::types::{
-    BatteryChargeLimit, CpuBoost, FanMode, FnKeyMode, GpuBoost, LightsAlwaysOn, LogoMode,
-    MaxFanSpeedMode, OneTimeCharge, PerfMode, PowerSource, Rgb,
+    BatteryChargeLimit, CpuBoost, FanMode, FnKeyMode, GpuBoost, KeyboardEffect, LightsAlwaysOn,
+    LogoMode, MaxFanSpeedMode, OneTimeCharge, PerfMode, PowerSource, Rgb,
 };
 use serde::Serialize;
 
@@ -38,6 +38,7 @@ pub enum SettingValue {
     MaxFanSpeed(MaxFanSpeedMode),
     KeyboardBrightness(u8),
     KeyboardColor(Rgb),
+    KeyboardEffect(KeyboardEffect),
     FnKeyMode(FnKeyMode),
     LogoMode(LogoMode),
     BatteryCare(BatteryChargeLimit),
@@ -159,6 +160,7 @@ impl std::fmt::Display for SettingValue {
             SettingValue::MaxFanSpeed(mode) => write!(f, "{:?}", mode),
             SettingValue::KeyboardBrightness(b) => write!(f, "{}", b),
             SettingValue::KeyboardColor(color) => write!(f, "{}", color),
+            SettingValue::KeyboardEffect(effect) => write!(f, "{}", effect),
             SettingValue::FnKeyMode(mode) => write!(f, "{:?}", mode),
             SettingValue::LogoMode(mode) => write!(f, "{:?}", mode),
             SettingValue::BatteryCare(care) => {
@@ -221,8 +223,12 @@ mod tests {
             "Manual @ 3500 / 3000 RPM"
         );
         assert_eq!(
-            SettingValue::Charger(PowerSource::UsbC).to_string(),
-            "USB-C"
+            SettingValue::Charger(PowerSource::UsbC(100)).to_string(),
+            "USB-C 100W"
+        );
+        assert_eq!(
+            SettingValue::Charger(PowerSource::Ac(200)).to_string(),
+            "AC 200W"
         );
         let health = BatteryHealth::from_capacities(
             68976,
@@ -252,7 +258,7 @@ mod tests {
             battery_care: Some(BatteryChargeLimit::enabled(65).unwrap()),
             battery_health: health,
             one_time_charge: Some(OneTimeCharge::Enable),
-            power_source: Some(PowerSource::UsbC),
+            power_source: Some(PowerSource::UsbC(100)),
             ..Default::default()
         };
         let json = JsonDeviceState::from(&state);
@@ -263,7 +269,7 @@ mod tests {
         assert_eq!(json.battery_charge_limit, Some(65));
         assert_eq!(json.battery_health, health);
         assert_eq!(json.one_time_charge.as_deref(), Some("Enable"));
-        assert_eq!(json.power_source.as_deref(), Some("USB-C"));
+        assert_eq!(json.power_source.as_deref(), Some("USB-C 100W"));
 
         // Single-fan laptop support
         let single_fan = JsonDeviceState::from(&DeviceState {

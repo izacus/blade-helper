@@ -12,9 +12,12 @@ export global Theme {
     out property <color> tile-pressed: dark ? #3e3e3e : #dfe2e6;
     out property <color> tile-disabled: dark ? #202020 : #f0f0f0;
     out property <color> border: dark ? #3a3a3a : #d5d9df;
+    // WCAG 1.4.11 (>= 3:1) border for interactive enabled controls against card/tile surfaces
+    out property <color> control-border: dark ? #757575 : #858c96;
     out property <color> border-default: dark ? #888888 : #6e7681;
     // High-contrast Fluent focus ring (always visible even on active accent-colored controls)
     out property <color> focus-ring: dark ? #ffffff : #1a1a1a;
+    out property <color> focus-ring-inner: dark ? #181818 : #ffffff;
 
     // Typography (WCAG AA compliant in both Light and Dark mode)
     out property <color> fg: dark ? #f3f3f3 : #1a1a1a;

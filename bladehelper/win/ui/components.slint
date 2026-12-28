@@ -21,6 +21,7 @@ export component ModeTile inherits Rectangle {
 
     forward-focus: fs;
     accessible-role: button;
+    accessible-enabled: root.enabled;
     accessible-label: root.label;
     accessible-checkable: true;
     accessible-checked: root.active;
@@ -46,7 +47,7 @@ export component ModeTile inherits Rectangle {
         : fs.has-focus ? Theme.focus-ring
         : root.active ? root.active-color
         : root.default-selected ? Theme.border-default
-        : Theme.border;
+        : Theme.control-border;
     animate background, border-color { duration: 120ms; easing: ease-out; }
 
     fs := FocusScope {
@@ -93,6 +94,7 @@ export component ModeTile inherits Rectangle {
         }
 
         Text {
+            accessible-role: none;
             text: root.label;
             font-size: 11.5px;
             font-weight: root.active ? 600 : 400;
@@ -114,6 +116,7 @@ export component PillButton inherits Rectangle {
 
     forward-focus: fs;
     accessible-role: button;
+    accessible-enabled: root.enabled;
     accessible-label: root.accessible-name;
     accessible-checkable: true;
     accessible-checked: root.active;
@@ -135,7 +138,7 @@ export component PillButton inherits Rectangle {
     border-color: !root.enabled ? Theme.border
         : fs.has-focus ? Theme.focus-ring
         : root.active ? root.active-border
-        : Theme.border;
+        : Theme.control-border;
     animate background, border-color { duration: 120ms; easing: ease-out; }
 
     fs := FocusScope {
@@ -159,12 +162,93 @@ export component PillButton inherits Rectangle {
     }
 
     Text {
+        accessible-role: none;
         text: root.label;
         font-size: 12px;
         font-weight: root.active ? 600 : 400;
         color: !root.enabled ? Theme.fg-disabled : Theme.fg;
         horizontal-alignment: center;
         vertical-alignment: center;
+    }
+}
+
+// Compact G-Helper-style color square button that launches the Windows Color Picker
+export component ColorPickerButton inherits Rectangle {
+    in property <color> swatch-color: #44d62c;
+    in property <string> color-text: "";
+    in property <string> accessible-name: "Select keyboard color";
+    in property <string> accessible-desc: "";
+    in property <bool> enabled: true;
+    callback clicked();
+
+    forward-focus: fs;
+    accessible-role: button;
+    accessible-enabled: root.enabled;
+    accessible-label: root.color-text != ""
+        ? (root.accessible-name + ", " + root.color-text)
+        : root.accessible-name;
+    accessible-value: root.color-text;
+    accessible-description: root.accessible-desc;
+    accessible-action-default => {
+        if (root.enabled) {
+            root.clicked();
+        }
+    }
+    height: 28px;
+    border-radius: 5px;
+    background: !root.enabled ? Theme.tile-disabled
+        : touch.pressed ? Theme.tile-pressed
+        : touch.has-hover ? Theme.tile-hover
+        : Theme.tile;
+    border-width: fs.has-focus && root.enabled ? 2px : 1px;
+    border-color: !root.enabled ? Theme.border
+        : fs.has-focus ? Theme.focus-ring
+        : Theme.control-border;
+    animate background, border-color { duration: 120ms; easing: ease-out; }
+
+    // Dual-contrast inner halo when focused so the ring stands out against #000000 and #ffffff swatches
+    if fs.has-focus && root.enabled: Rectangle {
+        x: 2px;
+        y: 2px;
+        width: Math.max(0px, parent.width - 4px);
+        height: Math.max(0px, parent.height - 4px);
+        border-radius: 3.5px;
+        background: transparent;
+        border-width: 1px;
+        border-color: Theme.focus-ring-inner;
+    }
+
+    fs := FocusScope {
+        enabled: root.enabled;
+        key-pressed(event) => {
+            if (event.text == Key.Return || event.text == " ") {
+                root.clicked();
+                return accept;
+            }
+            return reject;
+        }
+    }
+
+    touch := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: root.enabled ? pointer : default;
+        clicked => {
+            fs.focus();
+            root.clicked();
+        }
+    }
+
+    // Inset color swatch filling the button cleanly (contrast border keeps white/black visible)
+    Rectangle {
+        x: 4px;
+        y: 4px;
+        width: Math.max(0px, parent.width - 8px);
+        height: Math.max(0px, parent.height - 8px);
+        border-radius: 3px;
+        background: root.swatch-color;
+        opacity: root.enabled ? 1.0 : 0.30;
+        border-width: 1px;
+        border-color: Theme.border-default;
     }
 }
 
@@ -293,6 +377,7 @@ export component BatteryLimitSlider inherits Rectangle {
 
     forward-focus: fs;
     accessible-role: slider;
+    accessible-enabled: root.enabled;
     accessible-label: "Battery charge limit";
     accessible-value: root.care-enabled ? (root.charge-limit + "%") : "Off (100%)";
     accessible-description: "Current battery charge " + root.battery-charge-pct + "%";

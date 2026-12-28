@@ -287,6 +287,8 @@ impl Device {
             ],
             exit_perf_mode_ac: PerfMode::Balanced,
             exit_perf_mode_battery: PerfMode::Balanced,
+            matrix_protocol: None,
+            keyboard_effects: None,
         }
     }
 
@@ -307,6 +309,9 @@ impl Device {
         }
         if command::get_keyboard_brightness(self).is_ok() {
             detected.push(feature::KBDBACKLIGHT);
+        }
+        if crate::probe::has_hid_lamparray_for_pid(self.info.pid) {
+            detected.push(feature::KBDRGB);
         }
         if command::get_logo_mode(self).is_ok() {
             detected.push(feature::LIDLOGO);

@@ -1,10 +1,14 @@
 use bladehelper_core::{
-    CachedHardwareProfile, DaemonConfig, DeviceSnapshot, HardwareCache, Request, Response,
+    is_dynamic_lighting_enabled_for_pid, CachedHardwareProfile, DaemonConfig, DeviceSnapshot,
+    HardwareCache, Request, Response,
 };
 use librazer::command;
 use librazer::device::Device;
 use librazer::feature;
-use librazer::types::{FanMode, FanZone, LightsAlwaysOn, LogoMode, PerfMode, PowerSource, Rgb};
+use librazer::types::{
+    FanMode, FanZone, KeyboardEffect, KeyboardEffectKind, LightsAlwaysOn, LogoMode, MatrixProtocol,
+    PerfMode, PowerSource, Rgb,
+};
 use log::{debug, info, warn};
 
 /// Returns the lid logo mode to report to the UI: when suppressed on battery
@@ -149,44 +153,53 @@ pub fn lid_logo_action_for_resume(
     }
 }
 
-/// Action to take for keyboard RGB color and/or backlight brightness on a power-source
-/// transition or resume. Only populated when configured in `daemon.toml`.
+/// Action to take for keyboard RGB effect and/or backlight brightness on a power-source
+/// transition, performance mode change, or resume. Only populated when configured in `daemon.toml`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct KeyboardLightingAction {
-    pub set_color: Option<Rgb>,
+    pub set_effect: Option<KeyboardEffect>,
     pub set_brightness: Option<u8>,
 }
 
-/// Computes the keyboard RGB color & brightness to apply on an AC ↔ Battery transition.
-/// Returns `None` if no transition occurred or if neither color nor brightness is configured
-/// for the target power state (e.g. default Windows setups where these fields are unset).
-pub fn keyboard_action_for_transition(
-    previous: Option<PowerSource>,
+/// Resolves the desired [`KeyboardEffect`] for the given power source and performance mode
+/// according to the configuration precedence:
+/// 1. `mode_keyboard_effects[perf_mode]`
+/// 2. `ac_keyboard_effect` / `battery_keyboard_effect`
+/// 3. `keyboard_effect` (user-selected UI effect)
+/// 4. Legacy `ac_keyboard_color` / `battery_keyboard_color` (as `Static`)
+/// 5. `None` (leave keyboard RGB untouched so Windows Dynamic Lighting remains in control)
+pub fn resolve_keyboard_effect(
     current: PowerSource,
+    perf_mode: Option<PerfMode>,
     config: &DaemonConfig,
-) -> Option<KeyboardLightingAction> {
-    let was_battery = previous.map(|p| p == PowerSource::Battery);
-    let is_battery = current == PowerSource::Battery;
-    if was_battery == Some(is_battery) {
-        return None;
+) -> Option<KeyboardEffect> {
+    if let Some(mode) = perf_mode {
+        if let Some(effect) = config.mode_keyboard_effects.get(&mode) {
+            return Some(*effect);
+        }
     }
-    keyboard_action_for_resume(current, config)
-}
 
-/// Computes the keyboard RGB color & brightness to reconcile for the given power source.
-/// Invalid hex color strings are logged and ignored without blocking brightness updates.
-pub fn keyboard_action_for_resume(
-    current: PowerSource,
-    config: &DaemonConfig,
-) -> Option<KeyboardLightingAction> {
     let is_battery = current == PowerSource::Battery;
+    let power_effect = if is_battery {
+        config.battery_keyboard_effect
+    } else {
+        config.ac_keyboard_effect
+    };
+    if let Some(effect) = power_effect {
+        return Some(effect);
+    }
+
+    if let Some(effect) = config.keyboard_effect {
+        return Some(effect);
+    }
+
     let color_str = if is_battery {
         config.battery_keyboard_color.as_deref()
     } else {
         config.ac_keyboard_color.as_deref()
     };
-    let set_color = color_str.and_then(|s| match s.parse::<Rgb>() {
-        Ok(rgb) => Some(rgb),
+    color_str.and_then(|s| match s.parse::<Rgb>() {
+        Ok(color) => Some(KeyboardEffect::Static { color }),
         Err(e) => {
             warn!(
                 "Ignoring invalid keyboard color '{}' in daemon.toml: {}",
@@ -194,20 +207,101 @@ pub fn keyboard_action_for_resume(
             );
             None
         }
-    });
+    })
+}
+
+/// Computes the keyboard RGB effect & brightness to apply on an AC ↔ Battery transition.
+/// Returns `None` if no transition occurred or if neither effect nor brightness is configured
+/// for the target power state (e.g. default Windows setups where these fields are unset).
+pub fn keyboard_action_for_transition(
+    previous: Option<PowerSource>,
+    current: PowerSource,
+    perf_mode: Option<PerfMode>,
+    config: &DaemonConfig,
+) -> Option<KeyboardLightingAction> {
+    let was_battery = previous.map(|p| p == PowerSource::Battery);
+    let is_battery = current == PowerSource::Battery;
+    if was_battery == Some(is_battery) {
+        return None;
+    }
+    keyboard_action_for_resume(current, perf_mode, config)
+}
+
+/// Computes the keyboard RGB effect & brightness to reconcile for the given power source
+/// and performance mode.
+pub fn keyboard_action_for_resume(
+    current: PowerSource,
+    perf_mode: Option<PerfMode>,
+    config: &DaemonConfig,
+) -> Option<KeyboardLightingAction> {
+    let is_battery = current == PowerSource::Battery;
+    let set_effect = resolve_keyboard_effect(current, perf_mode, config);
     let set_brightness = if is_battery {
         config.battery_keyboard_brightness
     } else {
         config.ac_keyboard_brightness
     };
-    if set_color.is_none() && set_brightness.is_none() {
+    if set_effect.is_none() && set_brightness.is_none() {
         None
     } else {
         Some(KeyboardLightingAction {
-            set_color,
+            set_effect,
             set_brightness,
         })
     }
+}
+
+/// Resolves cached or descriptor-provided keyboard matrix protocol and supported effects,
+/// invoking `probe_effects` at most once when `allow_probe` is `true` and neither the
+/// descriptor nor the hardware cache contains them yet.
+#[allow(clippy::too_many_arguments)]
+pub fn resolve_cached_keyboard_effects<FProbe>(
+    model: &str,
+    pid: u16,
+    firmware: Option<&str>,
+    descriptor_protocol: Option<MatrixProtocol>,
+    descriptor_effects: Option<&'static [KeyboardEffectKind]>,
+    allow_probe: bool,
+    cache: &mut HardwareCache,
+    probe_effects: FProbe,
+) -> (Option<MatrixProtocol>, Option<Vec<KeyboardEffectKind>>, bool)
+where
+    FProbe: FnOnce() -> Option<(MatrixProtocol, Vec<KeyboardEffectKind>)>,
+{
+    if let (Some(proto), Some(effects)) = (descriptor_protocol, descriptor_effects) {
+        return (Some(proto), Some(effects.to_vec()), false);
+    }
+
+    if let Some(entry) = cache.get_valid(model, pid, firmware) {
+        if let (Some(proto), Some(effects)) = (entry.matrix_protocol, entry.keyboard_effects.clone())
+        {
+            return (Some(proto), Some(effects), false);
+        }
+    }
+
+    if !allow_probe {
+        return (None, None, false);
+    }
+
+    let Some((proto, effects)) = probe_effects() else {
+        return (None, None, false);
+    };
+
+    let mut entry = cache
+        .get_valid(model, pid, firmware)
+        .cloned()
+        .unwrap_or_else(|| CachedHardwareProfile {
+            pid,
+            firmware: firmware.map(str::to_string),
+            fn_key_row: None,
+            kbd_rgb: None,
+            matrix_protocol: None,
+            keyboard_effects: None,
+        });
+    entry.matrix_protocol = Some(proto);
+    entry.keyboard_effects = Some(effects.clone());
+    cache.upsert(model.to_string(), entry);
+    (Some(proto), Some(effects), true)
 }
 
 /// Resolves optional runtime-probed features (`fn-key-row`, `kbd-rgb`) by consulting:
@@ -241,6 +335,8 @@ where
             firmware: firmware.map(str::to_string),
             fn_key_row: None,
             kbd_rgb: None,
+            matrix_protocol: None,
+            keyboard_effects: None,
         });
     let mut cache_updated = false;
 
@@ -278,6 +374,9 @@ pub struct DeviceController {
     device: Option<Device>,
     model_override: Option<String>,
     probed_features: Option<Vec<&'static str>>,
+    matrix_protocol: Option<MatrixProtocol>,
+    supported_keyboard_effects: Option<Vec<KeyboardEffectKind>>,
+    last_applied_effect: Option<KeyboardEffect>,
     firmware: Option<String>,
     fan_rpm_range: (u16, u16),
     last_power_source: Option<PowerSource>,
@@ -293,6 +392,9 @@ impl DeviceController {
             device: None,
             model_override: None,
             probed_features: None,
+            matrix_protocol: None,
+            supported_keyboard_effects: None,
+            last_applied_effect: None,
             firmware: None,
             fan_rpm_range: (2000, 5000),
             last_power_source: None,
@@ -312,6 +414,9 @@ impl DeviceController {
             device: None,
             model_override: None,
             probed_features: None,
+            matrix_protocol: None,
+            supported_keyboard_effects: None,
+            last_applied_effect: None,
             firmware: None,
             fan_rpm_range: (2000, 5000),
             last_power_source: None,
@@ -338,10 +443,19 @@ impl DeviceController {
         self.paused || self.suspended
     }
 
+    /// Drops any open USB HID handle and resets connection-scoped cached EC state so the
+    /// next reconnect/resume starts cleanly and reconciles hardware effects.
+    fn drop_device(&mut self) {
+        self.device = None;
+        self.last_applied_effect = None;
+        self.matrix_protocol = None;
+        self.supported_keyboard_effects = None;
+    }
+
     /// Marks the controller as paused/inert and releases any open USB HID device handle.
     pub fn enter_paused_mode(&mut self) {
         self.paused = true;
-        self.device = None;
+        self.drop_device();
     }
 
     /// Re-enables daemon control if it was paused. Returns `true` if transitioning from paused to active.
@@ -398,6 +512,7 @@ impl DeviceController {
                 };
                 self.model_override = None;
                 self.device = Some(dev);
+                self.resolve_keyboard_effects(false);
                 true
             }
             Err(_) => match Device::detect_unrecognized() {
@@ -427,6 +542,7 @@ impl DeviceController {
                     self.model_override = Some(probed.model);
                     self.probed_features = Some(augmented);
                     self.device = Some(probed.device);
+                    self.resolve_keyboard_effects(false);
                     true
                 }
                 Err(e) => {
@@ -453,6 +569,64 @@ impl DeviceController {
             .contains(&feat)
     }
 
+    /// Resolves `matrix_protocol` and `supported_keyboard_effects` from the static descriptor,
+    /// `hardware_cache.toml`, or (when `allow_live_probe` is `true` and Windows Dynamic Lighting
+    /// is disabled for this PID) a one-time flicker-free hardware probe.
+    fn resolve_keyboard_effects(&mut self, allow_live_probe: bool) {
+        let Some(dev) = self.device.as_ref() else {
+            return;
+        };
+        if !self.supports(dev, feature::KBDRGB) {
+            self.matrix_protocol = None;
+            self.supported_keyboard_effects = None;
+            return;
+        }
+
+        let model = self
+            .model_override
+            .clone()
+            .unwrap_or_else(|| dev.info.model_number_prefix.to_string());
+        let pid = dev.info.pid;
+        let desc_proto = dev.info.matrix_protocol;
+        let desc_effects = dev.info.keyboard_effects;
+        let dl_active = is_dynamic_lighting_enabled_for_pid(pid);
+        let can_probe = allow_live_probe && !dl_active;
+        let restore_eff = self.last_applied_effect.or_else(|| {
+            let ps = command::get_power_source(dev)
+                .ok()
+                .or(self.last_power_source)
+                .unwrap_or(PowerSource::Ac(200));
+            let pm = command::get_perf_mode(dev).ok().map(|(p, _)| p);
+            resolve_keyboard_effect(ps, pm, &self.config)
+        });
+
+        let (proto, effects, cache_updated) = resolve_cached_keyboard_effects(
+            &model,
+            pid,
+            self.firmware.as_deref(),
+            desc_proto,
+            desc_effects,
+            can_probe,
+            &mut self.hardware_cache,
+            || command::probe_keyboard_effects(dev, restore_eff),
+        );
+        if cache_updated {
+            info!(
+                "Probed keyboard RGB effects for {} ({:?}): {:?}",
+                model, proto, effects
+            );
+            if let Err(e) = self.hardware_cache.save() {
+                warn!("Failed to save hardware capability cache: {}", e);
+            }
+        }
+        if proto.is_some() {
+            self.matrix_protocol = proto;
+        }
+        if effects.is_some() {
+            self.supported_keyboard_effects = effects;
+        }
+    }
+
     /// Polls power source (`0x078c`) and switches performance mode / lid logo on AC ↔ Battery transitions.
     pub fn poll_power_source(&mut self) {
         if self.is_inert() {
@@ -476,11 +650,12 @@ impl DeviceController {
                     "Power source read failed ({}); dropping stale HID handle",
                     e
                 );
-                self.device = None;
+                self.drop_device();
                 return;
             }
         };
 
+        let mut applied_perf_mode: Option<PerfMode> = None;
         if let Some(target_mode) =
             target_mode_for_transition(self.last_power_source, current, &self.config)
         {
@@ -496,10 +671,15 @@ impl DeviceController {
                 let fallback = dev.info.exit_perf_mode(current == PowerSource::Battery);
                 if target_mode != fallback {
                     info!("Falling back to {:?} on {:?} power", fallback, current);
-                    let _ = command::set_perf_mode(dev, fallback);
+                    if command::set_perf_mode(dev, fallback).is_ok() {
+                        applied_perf_mode = Some(fallback);
+                    }
                 }
+            } else {
+                applied_perf_mode = Some(target_mode);
             }
         }
+        let active_perf = applied_perf_mode.or_else(|| command::get_perf_mode(dev).ok().map(|(p, _)| p));
 
         if self.supports(dev, "lid-logo") {
             let current_logo = command::get_logo_mode(dev).ok();
@@ -532,47 +712,82 @@ impl DeviceController {
         }
 
         if let Some(action) =
-            keyboard_action_for_transition(self.last_power_source, current, &self.config)
+            keyboard_action_for_transition(self.last_power_source, current, active_perf, &self.config)
         {
-            self.apply_keyboard_action(dev, action, "power transition");
+            self.apply_keyboard_action(action, "power transition");
         }
         self.last_power_source = Some(current);
     }
 
-    fn apply_keyboard_action(&self, dev: &Device, action: KeyboardLightingAction, context: &str) {
-        if let Some(color) = action.set_color {
-            if self.supports(dev, "kbd-rgb") {
-                info!("Setting keyboard color to {} on {}", color, context);
-                if let Err(e) = command::set_keyboard_color(dev, color) {
-                    warn!(
-                        "Failed to set keyboard color {} on {}: {}",
-                        color, context, e
+    fn apply_keyboard_action(&mut self, action: KeyboardLightingAction, context: &str) {
+        if let Some(effect) = action.set_effect {
+            let pid = match self.device.as_ref() {
+                Some(dev) if self.supports(dev, feature::KBDRGB) => dev.info.pid,
+                _ => {
+                    debug!(
+                        "Skipping configured keyboard effect {:?} on {}: device does not support kbd-rgb",
+                        effect, context
                     );
+                    0
                 }
-            } else {
-                debug!(
-                    "Skipping configured keyboard color {} on {}: device does not support kbd-rgb",
-                    color, context
-                );
+            };
+            if pid != 0 {
+                if is_dynamic_lighting_enabled_for_pid(pid) {
+                    // Clear last_applied_effect so disabling Dynamic Lighting later re-applies cleanly
+                    self.last_applied_effect = None;
+                    debug!(
+                        "Skipping keyboard effect {:?} on {}: Windows Dynamic Lighting is active for PID 0x{:04x}",
+                        effect, context, pid
+                    );
+                } else if self.last_applied_effect == Some(effect) {
+                    debug!(
+                        "Skipping redundant keyboard effect {:?} on {} (already applied)",
+                        effect, context
+                    );
+                } else {
+                    if self.matrix_protocol.is_none() {
+                        self.resolve_keyboard_effects(true);
+                    }
+                    let proto = self.matrix_protocol.unwrap_or(MatrixProtocol::CustomFrame);
+                    if let Some(dev) = self.device.as_ref() {
+                        info!(
+                            "Setting keyboard effect {:?} ({:?}) on {}",
+                            effect, proto, context
+                        );
+                        match command::set_keyboard_effect(dev, proto, effect) {
+                            Ok(()) => {
+                                self.last_applied_effect = Some(effect);
+                            }
+                            Err(e) => {
+                                warn!(
+                                    "Failed to set keyboard effect {:?} on {}: {}",
+                                    effect, context, e
+                                );
+                            }
+                        }
+                    }
+                }
             }
         }
         if let Some(brightness) = action.set_brightness {
-            if self.supports(dev, "kbd-backlight") {
-                info!(
-                    "Setting keyboard brightness to {} on {}",
-                    brightness, context
-                );
-                if let Err(e) = command::set_keyboard_brightness(dev, brightness) {
-                    warn!(
-                        "Failed to set keyboard brightness {} on {}: {}",
-                        brightness, context, e
+            if let Some(dev) = self.device.as_ref() {
+                if self.supports(dev, "kbd-backlight") {
+                    info!(
+                        "Setting keyboard brightness to {} on {}",
+                        brightness, context
+                    );
+                    if let Err(e) = command::set_keyboard_brightness(dev, brightness) {
+                        warn!(
+                            "Failed to set keyboard brightness {} on {}: {}",
+                            brightness, context, e
+                        );
+                    }
+                } else {
+                    debug!(
+                        "Skipping configured keyboard brightness {} on {}: device does not support kbd-backlight",
+                        brightness, context
                     );
                 }
-            } else {
-                debug!(
-                    "Skipping configured keyboard brightness {} on {}: device does not support kbd-backlight",
-                    brightness, context
-                );
             }
         }
     }
@@ -623,11 +838,12 @@ impl DeviceController {
             Ok(p) => p,
             Err(e) => {
                 warn!("Failed to read power source during {}: {}", reason, e);
-                self.device = None;
+                self.drop_device();
                 return;
             }
         };
 
+        let mut applied_perf_mode: Option<PerfMode> = None;
         if let Some(target_mode) = target_mode_for_resume(current, &self.config) {
             info!(
                 "Reconciling perf mode {:?} on {} (power_source={:?})",
@@ -641,10 +857,15 @@ impl DeviceController {
                 let fallback = dev.info.exit_perf_mode(current == PowerSource::Battery);
                 if target_mode != fallback {
                     info!("Falling back to {:?} on {}", fallback, reason);
-                    let _ = command::set_perf_mode(dev, fallback);
+                    if command::set_perf_mode(dev, fallback).is_ok() {
+                        applied_perf_mode = Some(fallback);
+                    }
                 }
+            } else {
+                applied_perf_mode = Some(target_mode);
             }
         }
+        let active_perf = applied_perf_mode.or_else(|| command::get_perf_mode(dev).ok().map(|(p, _)| p));
 
         if self.supports(dev, "lid-logo") {
             let current_logo = command::get_logo_mode(dev).ok();
@@ -674,8 +895,8 @@ impl DeviceController {
             }
         }
 
-        if let Some(action) = keyboard_action_for_resume(current, &self.config) {
-            self.apply_keyboard_action(dev, action, reason);
+        if let Some(action) = keyboard_action_for_resume(current, active_perf, &self.config) {
+            self.apply_keyboard_action(action, reason);
         }
         self.last_power_source = Some(current);
     }
@@ -686,7 +907,7 @@ impl DeviceController {
     pub fn handle_system_suspend(&mut self) {
         info!("System entering sleep/S0 standby; releasing USB HID handle and going inert");
         self.suspended = true;
-        self.device = None;
+        self.drop_device();
     }
 
     /// Reconnects to the USB HID device and restores configured EC states (performance mode
@@ -699,7 +920,7 @@ impl DeviceController {
         }
         info!("System resumed from sleep/hibernate; reconnecting and restoring EC state");
         // Drop potentially stale USB HID handle across sleep/hibernate
-        self.device = None;
+        self.drop_device();
         self.reconcile_state("resume");
     }
 
@@ -785,13 +1006,24 @@ impl DeviceController {
         let power_source = command::get_power_source(dev).ok();
         if perf_mode.is_none() && power_source.is_none() {
             warn!("Core EC reads failed; dropping stale USB HID handle");
-            self.device = None;
+            self.drop_device();
             return Err("Lost connection to Razer laptop EC".to_string());
         }
         if let Some(ps) = power_source {
             self.last_power_source = Some(ps);
         }
         let logo_mode = effective_lid_logo_mode(ec_logo_mode, power_source, &self.config);
+        let keyboard_effect = self.last_applied_effect.or_else(|| {
+            resolve_keyboard_effect(
+                power_source.unwrap_or(PowerSource::Ac(200)),
+                perf_mode,
+                &self.config,
+            )
+        });
+        let supported_keyboard_effects = self
+            .supported_keyboard_effects
+            .clone()
+            .unwrap_or_default();
 
         Ok(DeviceSnapshot {
             device_name: dev.info.name.to_string(),
@@ -814,6 +1046,8 @@ impl DeviceController {
             cpu_boost,
             gpu_boost,
             keyboard_brightness,
+            supported_keyboard_effects,
+            keyboard_effect,
             fn_key_mode,
             logo_mode,
             battery_care,
@@ -880,6 +1114,18 @@ impl DeviceController {
             }
             if config.battery_keyboard_brightness.is_none() {
                 config.battery_keyboard_brightness = self.config.battery_keyboard_brightness;
+            }
+            if config.keyboard_effect.is_none() {
+                config.keyboard_effect = self.config.keyboard_effect;
+            }
+            if config.ac_keyboard_effect.is_none() {
+                config.ac_keyboard_effect = self.config.ac_keyboard_effect;
+            }
+            if config.battery_keyboard_effect.is_none() {
+                config.battery_keyboard_effect = self.config.battery_keyboard_effect;
+            }
+            if config.mode_keyboard_effects.is_empty() {
+                config.mode_keyboard_effects = self.config.mode_keyboard_effects.clone();
             }
             self.config = config;
 
@@ -971,14 +1217,41 @@ impl DeviceController {
             }
         }
 
+        if matches!(request, Request::ProbeKeyboardEffects) {
+            if self.supported_keyboard_effects.is_none() {
+                self.resolve_keyboard_effects(true);
+            }
+            return match self.read_snapshot() {
+                Ok(snapshot) => Response::Status {
+                    snapshot: Box::new(snapshot),
+                },
+                Err(message) => Response::Error { message },
+            };
+        }
+
+        if let Request::SetKeyboardEffect { effect } = request {
+            return self.apply_user_keyboard_effect(effect);
+        }
+
+        if let Request::SetKeyboardColor { color } = request {
+            return self.apply_user_keyboard_effect(KeyboardEffect::Static { color });
+        }
+
         let clear_saved_logo = matches!(request, Request::SetLogoMode { .. });
+        let new_perf_mode = match &request {
+            Request::SetPerfMode { mode } => Some(*mode),
+            _ => None,
+        };
         let apply_result: Result<(), String> = {
             let dev = self.device.as_ref().unwrap();
             match &request {
                 Request::Ping
                 | Request::UpdateConfig { .. }
                 | Request::RestoreExitMode
-                | Request::ResumeControl => Ok(()),
+                | Request::ResumeControl
+                | Request::ProbeKeyboardEffects
+                | Request::SetKeyboardEffect { .. }
+                | Request::SetKeyboardColor { .. } => Ok(()),
                 Request::GetStatus => Ok(()),
                 Request::SetPerfMode { mode } => {
                     command::set_perf_mode(dev, *mode).map_err(|e| e.to_string())
@@ -1014,9 +1287,6 @@ impl DeviceController {
                 Request::SetKeyboardBrightness { brightness } => {
                     command::set_keyboard_brightness(dev, *brightness).map_err(|e| e.to_string())
                 }
-                Request::SetKeyboardColor { color } => {
-                    command::set_keyboard_color(dev, *color).map_err(|e| e.to_string())
-                }
                 Request::SetFnKeyMode { mode } => {
                     command::set_fn_key_mode(dev, *mode).map_err(|e| e.to_string())
                 }
@@ -1037,6 +1307,24 @@ impl DeviceController {
             return Response::Error { message };
         }
 
+        if let Some(mode) = new_perf_mode {
+            let ps = self
+                .device
+                .as_ref()
+                .and_then(|dev| command::get_power_source(dev).ok())
+                .or(self.last_power_source)
+                .unwrap_or(PowerSource::Ac(200));
+            if let Some(eff) = resolve_keyboard_effect(ps, Some(mode), &self.config) {
+                self.apply_keyboard_action(
+                    KeyboardLightingAction {
+                        set_effect: Some(eff),
+                        set_brightness: None,
+                    },
+                    "perf mode change",
+                );
+            }
+        }
+
         if !matches!(request, Request::GetStatus | Request::Ping) {
             info!("Committed setting change: {:?}", request);
         }
@@ -1046,6 +1334,48 @@ impl DeviceController {
             let _ = self.config.save();
         }
 
+        match self.read_snapshot() {
+            Ok(snapshot) => Response::Status {
+                snapshot: Box::new(snapshot),
+            },
+            Err(message) => Response::Error { message },
+        }
+    }
+
+    fn apply_user_keyboard_effect(&mut self, effect: KeyboardEffect) -> Response {
+        let (supports_rgb, pid) = match self.device.as_ref() {
+            Some(dev) => (self.supports(dev, feature::KBDRGB), dev.info.pid),
+            None => (false, 0),
+        };
+        if !supports_rgb {
+            return Response::Error {
+                message: "Keyboard RGB is not supported on this device".to_string(),
+            };
+        }
+        if is_dynamic_lighting_enabled_for_pid(pid) {
+            self.last_applied_effect = None;
+            return Response::Error {
+                message: "Keyboard lighting is controlled by Windows Dynamic Lighting".to_string(),
+            };
+        }
+        if self.matrix_protocol.is_none() {
+            self.resolve_keyboard_effects(true);
+        }
+        let proto = self.matrix_protocol.unwrap_or(MatrixProtocol::CustomFrame);
+        let res = {
+            let dev = self.device.as_ref().unwrap();
+            command::set_keyboard_effect(dev, proto, effect).map_err(|e| e.to_string())
+        };
+        if let Err(message) = res {
+            warn!("Failed to apply keyboard effect {:?}: {}", effect, message);
+            return Response::Error { message };
+        }
+        info!("Committed keyboard effect {:?} via {:?}", effect, proto);
+        self.last_applied_effect = Some(effect);
+        self.config.keyboard_effect = Some(effect);
+        if let Err(e) = self.config.save() {
+            warn!("Failed to persist keyboard effect to daemon.toml: {}", e);
+        }
         match self.read_snapshot() {
             Ok(snapshot) => Response::Status {
                 snapshot: Box::new(snapshot),

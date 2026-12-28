@@ -78,7 +78,7 @@ See [bladehelper/win/REQUIREMENTS.md](bladehelper/win/REQUIREMENTS.md) for the f
 - **Keyboard**: Brightness (0–255), per-key RGB solid color (`#RRGGBB`), Function/Multimedia primary key row switch
 - **Lid Logo** (device-dependent): Off, Static, Breathing
 - **Battery Care**: Configurable charge limit (50–80% in 5% steps), One-Time Full Charge override, and cross-platform battery health readout (`bhelper get battery-health`)
-- **Power Source**: Detect Battery vs USB-C charger
+- **Power Source**: Detect Battery, USB-C PD (40–100 W), and AC adapter (120–400 W) wattage tiers
 - **Lights Always On**: Keep lighting active when on battery
 
 ### Installation
@@ -143,9 +143,12 @@ bhelper set fan manual 3500 3000
 bhelper set fan auto
 bhelper set fan max enable
 
-# Set keyboard brightness (0-255), RGB color, and Fn key row
+# Set keyboard brightness (0-255), RGB color/effect, and Fn key row
 bhelper set keyboard 128
 bhelper set keyboard-color "#404040"
+bhelper set keyboard-effect breathing --color "#44d62c" --color2 "#0088ff"
+bhelper set keyboard-effect starlight --color "#44d62c" --speed 1
+bhelper set keyboard-effect wave --direction left
 bhelper set fn-key multimedia
 
 # Set lid logo mode (if supported)

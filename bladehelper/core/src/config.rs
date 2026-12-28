@@ -1,7 +1,8 @@
 #[cfg(not(windows))]
 use directories::ProjectDirs;
-use librazer::types::{LogoMode, PerfMode};
+use librazer::types::{KeyboardEffect, LogoMode, PerfMode};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -42,6 +43,19 @@ pub struct DaemonConfig {
     /// When omitted (`None`), keyboard brightness is left untouched on battery.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub battery_keyboard_brightness: Option<u8>,
+    /// User-selected hardware keyboard lighting effect (persisted by UI / IPC).
+    /// When omitted (`None`), keyboard RGB is left untouched so Windows Dynamic Lighting can control it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub keyboard_effect: Option<KeyboardEffect>,
+    /// Optional keyboard lighting effect override when plugged in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ac_keyboard_effect: Option<KeyboardEffect>,
+    /// Optional keyboard lighting effect override when on battery.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub battery_keyboard_effect: Option<KeyboardEffect>,
+    /// Optional per-performance-mode keyboard lighting effect overrides.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub mode_keyboard_effects: BTreeMap<PerfMode, KeyboardEffect>,
 }
 
 fn default_true() -> bool {
@@ -73,6 +87,10 @@ impl Default for DaemonConfig {
             battery_keyboard_color: None,
             ac_keyboard_brightness: None,
             battery_keyboard_brightness: None,
+            keyboard_effect: None,
+            ac_keyboard_effect: None,
+            battery_keyboard_effect: None,
+            mode_keyboard_effects: BTreeMap::new(),
         }
     }
 }
@@ -122,7 +140,17 @@ impl DaemonConfig {
             return Self::default();
         }
         match fs::read_to_string(path) {
-            Ok(contents) => toml::from_str(&contents).unwrap_or_default(),
+            Ok(contents) => match toml::from_str(&contents) {
+                Ok(cfg) => cfg,
+                Err(e) => {
+                    log::warn!(
+                        "Failed to parse daemon config {} (falling back to defaults): {}",
+                        path.display(),
+                        e
+                    );
+                    Self::default()
+                }
+            },
             Err(_) => Self::default(),
         }
     }
@@ -149,28 +177,7 @@ impl DaemonConfig {
     /// Saves config to `path`, creating parent directories, rejecting reparse points/symlinks,
     /// and restricting permissions so other services and unprivileged users cannot read or modify it.
     pub fn save_to(&self, path: &PathBuf) -> std::io::Result<()> {
-        if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent)?;
-            reject_reparse_point(parent)?;
-            // Fail closed when elevated: never write config into a directory we couldn't lock down
-            restrict_path_permissions(parent)?;
-        }
-        if path.exists() {
-            reject_reparse_point(path)?;
-        }
-        let body = toml::to_string_pretty(self)
-            .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
-        let tmp_path = path.with_extension("toml.tmp");
-        if tmp_path.exists() {
-            reject_reparse_point(&tmp_path)?;
-        }
-        fs::write(&tmp_path, body)?;
-        if let Err(e) = restrict_path_permissions(&tmp_path) {
-            let _ = fs::remove_file(&tmp_path);
-            return Err(e);
-        }
-        fs::rename(&tmp_path, path)?;
-        Ok(())
+        save_toml_restricted(self, path)
     }
 
     /// Saves config to the default OS path.
@@ -180,6 +187,33 @@ impl DaemonConfig {
         }
         Ok(())
     }
+}
+
+/// Atomically serializes `value` as TOML to `path`, rejecting NTFS reparse points/symlinks
+/// and applying restricted `SYSTEM` + `Administrators` (Windows) / `0600` (Unix) permissions.
+pub(crate) fn save_toml_restricted<T: Serialize>(value: &T, path: &Path) -> std::io::Result<()> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+        reject_reparse_point(parent)?;
+        // Fail closed when elevated: never write into a directory we couldn't lock down
+        restrict_path_permissions(parent)?;
+    }
+    if path.exists() {
+        reject_reparse_point(path)?;
+    }
+    let body = toml::to_string_pretty(value)
+        .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
+    let tmp_path = path.with_extension("toml.tmp");
+    if tmp_path.exists() {
+        reject_reparse_point(&tmp_path)?;
+    }
+    fs::write(&tmp_path, body)?;
+    if let Err(e) = restrict_path_permissions(&tmp_path) {
+        let _ = fs::remove_file(&tmp_path);
+        return Err(e);
+    }
+    fs::rename(&tmp_path, path)?;
+    Ok(())
 }
 
 /// Resolves the canonical Windows `ProgramData` directory via `SHGetKnownFolderPath`.

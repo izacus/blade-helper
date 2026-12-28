@@ -1,5 +1,5 @@
 use bladehelper_core::{DaemonConfig, Request, Response};
-use librazer::types::{BatteryChargeLimit, FanMode, PerfMode, Rgb};
+use librazer::types::{BatteryChargeLimit, FanMode, KeyboardEffect, PerfMode, Rgb};
 
 #[test]
 fn test_request_roundtrip() {
@@ -20,6 +20,13 @@ fn test_request_roundtrip() {
         Request::SetKeyboardColor {
             color: Rgb::new(0x40, 0x80, 0xff),
         },
+        Request::SetKeyboardEffect {
+            effect: KeyboardEffect::Breathing {
+                color: Rgb::new(0x44, 0xd6, 0x2c),
+                color2: None,
+            },
+        },
+        Request::ProbeKeyboardEffects,
         Request::UpdateConfig {
             config: DaemonConfig::default(),
         },

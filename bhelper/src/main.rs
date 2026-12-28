@@ -7,7 +7,10 @@ mod settings;
 
 use clap::Parser;
 use colored::*;
-use librazer::types::{BatteryCare, BatteryChargeLimit, FanMode};
+use librazer::types::{
+    BatteryCare, BatteryChargeLimit, FanMode, KeyboardEffect, KeyboardEffectKind, Rgb,
+    WaveDirection,
+};
 use log::debug;
 
 use cli::{Cli, Commands, ConfigCommand, FanCommand, SetCommand, SettingName};
@@ -131,6 +134,27 @@ fn cmd_set(setting: SetCommand, json: bool) -> Result<()> {
         ),
         SetCommand::KeyboardColor { color } => {
             ("Keyboard Color", SettingValue::KeyboardColor(color))
+        }
+        SetCommand::KeyboardEffect {
+            effect,
+            color,
+            color2,
+            speed,
+            direction,
+        } => {
+            let eff = if effect == KeyboardEffectKind::Wave {
+                KeyboardEffect::Wave {
+                    direction: direction.unwrap_or(WaveDirection::Right),
+                }
+            } else {
+                KeyboardEffect::from_kind_and_params(
+                    effect,
+                    color.unwrap_or(Rgb::RAZER_GREEN),
+                    color2,
+                    speed.unwrap_or(2),
+                )
+            };
+            ("Keyboard Effect", SettingValue::KeyboardEffect(eff))
         }
         SetCommand::FnKey { mode } => ("Fn Key Row", SettingValue::FnKeyMode(mode)),
         SetCommand::Logo { mode } => ("Logo Mode", SettingValue::LogoMode(mode)),

@@ -2,9 +2,10 @@ use crate::device::Device;
 use crate::error::{RazerError, Result};
 use crate::packet::Packet;
 use crate::types::{
-    BatteryCare, BatteryChargeLimit, Cluster, CpuBoost, FanMode, FanRpmLimits, FanZone,
-    FirmwareVersion, FnKeyMode, GpuBoost, LightsAlwaysOn, LogoMode, MaxFanSpeedMode, OneTimeCharge,
-    PerfMode, PowerSource, Rgb, ThermalZone,
+    BatteryCare, BatteryChargeLimit, ChargerInfo, Cluster, CpuBoost, FanMode, FanRpmLimits,
+    FanZone, FirmwareVersion, FnKeyMode, GpuBoost, KeyboardEffect, KeyboardEffectKind,
+    LightsAlwaysOn, LogoMode, MatrixProtocol, MaxFanSpeedMode, OneTimeCharge, PerfMode,
+    PowerSource, Rgb, ThermalZone,
 };
 use log::{debug, trace};
 
@@ -41,6 +42,7 @@ mod cmd {
     pub const GET_KBD_BRIGHTNESS: u16 = 0x0383;
     pub const SET_MATRIX_EFFECT: u16 = 0x030a;
     pub const SET_MATRIX_ROW: u16 = 0x030b;
+    pub const SET_EXTENDED_MATRIX_EFFECT: u16 = 0x0f02;
 
     // Lights always on
     pub const SET_LIGHTS_ALWAYS_ON: u16 = 0x0004;
@@ -554,7 +556,7 @@ pub fn commit_keyboard_frame(device: &Device) -> Result<()> {
     Ok(())
 }
 
-/// Sets a solid static RGB color across all keys on the keyboard.
+/// Sets a solid static RGB color across all keys on the keyboard using custom per-key frames.
 pub fn set_keyboard_color(device: &Device, color: Rgb) -> Result<()> {
     debug!("Setting keyboard RGB color to {}", color);
     let row_colors = [color; KBD_MATRIX_COLS as usize];
@@ -562,6 +564,305 @@ pub fn set_keyboard_color(device: &Device, color: Rgb) -> Result<()> {
         set_keyboard_matrix_row(device, row, 0, &row_colors)?;
     }
     commit_keyboard_frame(device)
+}
+
+/// Builds the argument payload for standard matrix effect command `0x030a`.
+pub(crate) fn build_standard_effect_args(effect: KeyboardEffect) -> Vec<u8> {
+    match effect {
+        KeyboardEffect::Static { color } => vec![0x06, color.r, color.g, color.b],
+        KeyboardEffect::Breathing {
+            color,
+            color2: None,
+        } => vec![0x03, 0x01, color.r, color.g, color.b],
+        KeyboardEffect::Breathing {
+            color,
+            color2: Some(c2),
+        } => vec![0x03, 0x02, color.r, color.g, color.b, c2.r, c2.g, c2.b],
+        KeyboardEffect::Spectrum => vec![0x04],
+        KeyboardEffect::Wave { direction } => vec![0x01, direction as u8],
+        KeyboardEffect::Reactive { color, speed } => {
+            vec![0x02, speed.clamp(1, 3), color.r, color.g, color.b]
+        }
+        KeyboardEffect::Starlight {
+            color,
+            color2: None,
+            speed,
+        } => vec![0x19, 0x01, speed.clamp(1, 3), color.r, color.g, color.b],
+        KeyboardEffect::Starlight {
+            color,
+            color2: Some(c2),
+            speed,
+        } => vec![
+            0x19,
+            0x02,
+            speed.clamp(1, 3),
+            color.r,
+            color.g,
+            color.b,
+            c2.r,
+            c2.g,
+            c2.b,
+        ],
+    }
+}
+
+/// Builds the argument payload for extended matrix effect command `0x0f02`.
+///
+/// `storage` is `0x00` (`NOSTORE`, volatile — used during probing) or `0x01` (`VARSTORE`,
+/// persisted to onboard EC memory). `led_id` is `0x05` (`BACKLIGHT_LED`).
+pub(crate) fn build_extended_effect_args(storage: u8, effect: KeyboardEffect) -> Vec<u8> {
+    const BACKLIGHT_LED: u8 = 0x05;
+    match effect {
+        KeyboardEffect::Static { color } => {
+            vec![
+                storage,
+                BACKLIGHT_LED,
+                0x01,
+                0x00,
+                0x00,
+                0x01,
+                color.r,
+                color.g,
+                color.b,
+            ]
+        }
+        KeyboardEffect::Breathing {
+            color,
+            color2: None,
+        } => {
+            vec![
+                storage,
+                BACKLIGHT_LED,
+                0x02,
+                0x01,
+                0x00,
+                0x01,
+                color.r,
+                color.g,
+                color.b,
+            ]
+        }
+        KeyboardEffect::Breathing {
+            color,
+            color2: Some(c2),
+        } => {
+            vec![
+                storage,
+                BACKLIGHT_LED,
+                0x02,
+                0x02,
+                0x00,
+                0x02,
+                color.r,
+                color.g,
+                color.b,
+                c2.r,
+                c2.g,
+                c2.b,
+            ]
+        }
+        KeyboardEffect::Spectrum => vec![storage, BACKLIGHT_LED, 0x03, 0x00, 0x00, 0x00],
+        KeyboardEffect::Wave { direction } => {
+            vec![storage, BACKLIGHT_LED, 0x04, direction as u8, 0x28, 0x00]
+        }
+        KeyboardEffect::Reactive { color, speed } => {
+            vec![
+                storage,
+                BACKLIGHT_LED,
+                0x05,
+                0x00,
+                speed.clamp(1, 4),
+                0x01,
+                color.r,
+                color.g,
+                color.b,
+            ]
+        }
+        KeyboardEffect::Starlight {
+            color,
+            color2: None,
+            speed,
+        } => {
+            vec![
+                storage,
+                BACKLIGHT_LED,
+                0x07,
+                0x00,
+                speed.clamp(1, 3),
+                0x01,
+                color.r,
+                color.g,
+                color.b,
+            ]
+        }
+        KeyboardEffect::Starlight {
+            color,
+            color2: Some(c2),
+            speed,
+        } => {
+            vec![
+                storage,
+                BACKLIGHT_LED,
+                0x07,
+                0x00,
+                speed.clamp(1, 3),
+                0x02,
+                color.r,
+                color.g,
+                color.b,
+                c2.r,
+                c2.g,
+                c2.b,
+            ]
+        }
+    }
+}
+
+fn send_keyboard_effect_internal(
+    device: &Device,
+    protocol: MatrixProtocol,
+    effect: KeyboardEffect,
+    persist_extended: bool,
+) -> Result<()> {
+    match protocol {
+        MatrixProtocol::Standard => {
+            let args = build_standard_effect_args(effect);
+            device.send(Packet::new(cmd::SET_MATRIX_EFFECT, &args))?;
+            Ok(())
+        }
+        MatrixProtocol::Extended => {
+            let storage = if persist_extended { 0x01 } else { 0x00 };
+            let args = build_extended_effect_args(storage, effect);
+            device.send(Packet::new(cmd::SET_EXTENDED_MATRIX_EFFECT, &args))?;
+            Ok(())
+        }
+        MatrixProtocol::CustomFrame => match effect {
+            KeyboardEffect::Static { color } => set_keyboard_color(device, color),
+            _ => Err(RazerError::CommandNotSupported),
+        },
+    }
+}
+
+/// Applies a hardware keyboard lighting effect using the specified [`MatrixProtocol`].
+pub fn set_keyboard_effect(
+    device: &Device,
+    protocol: MatrixProtocol,
+    effect: KeyboardEffect,
+) -> Result<()> {
+    debug!(
+        "Setting keyboard effect {:?} via {:?} protocol",
+        effect, protocol
+    );
+    send_keyboard_effect_internal(device, protocol, effect, true)
+}
+
+/// Performs a flicker-free probe of supported hardware keyboard lighting effects.
+///
+/// Temporarily sets keyboard backlight brightness to `0` while testing candidate effects
+/// across `Standard` (`0x030a`), `Extended` (`0x0f02`, volatile `NOSTORE`), and `CustomFrame`
+/// (`0x030b` + `0x030a [0x05, 0x00]`), then applies `restore_effect` (or a default visible
+/// static color if `None`) before restoring the original brightness.
+///
+/// Distinguishes transient `DeviceBusy` / transport errors from `CommandNotSupported`:
+/// retries busy responses once and returns `None` on unrecoverable transport errors so
+/// callers never poison `hardware_cache.toml` with a truncated effect list.
+pub fn probe_keyboard_effects(
+    device: &Device,
+    restore_effect: Option<KeyboardEffect>,
+) -> Option<(MatrixProtocol, Vec<KeyboardEffectKind>)> {
+    let saved_brightness = get_keyboard_brightness(device).ok();
+    let dimmed_for_probe = saved_brightness.is_some_and(|b| b > 0);
+    if dimmed_for_probe {
+        let _ = set_keyboard_brightness(device, 0);
+    }
+
+    let probe_color = Rgb::new(0, 0, 0);
+    let probe_protocol = |proto: MatrixProtocol| -> std::result::Result<Vec<KeyboardEffectKind>, ()> {
+        let mut supported = Vec::new();
+        for kind in KeyboardEffectKind::ALL {
+            let eff = KeyboardEffect::from_kind_and_color(kind, probe_color);
+            let mut attempt = send_keyboard_effect_internal(device, proto, eff, false);
+            if matches!(attempt, Err(RazerError::DeviceBusy)) {
+                std::thread::sleep(std::time::Duration::from_millis(15));
+                attempt = send_keyboard_effect_internal(device, proto, eff, false);
+            }
+            match attempt {
+                Ok(()) => supported.push(kind),
+                Err(RazerError::CommandNotSupported | RazerError::CommandFailed) => {}
+                Err(e) => {
+                    debug!(
+                        "Aborting {:?} keyboard effect probe on transient error for {:?}: {}",
+                        proto, kind, e
+                    );
+                    return Err(());
+                }
+            }
+        }
+        Ok(supported)
+    };
+
+    let mut result = None;
+    let standard = probe_protocol(MatrixProtocol::Standard);
+    match standard {
+        Ok(std_effects) if std_effects.len() >= 2 => {
+            result = Some((MatrixProtocol::Standard, std_effects));
+        }
+        Ok(std_effects) => {
+            // Standard returned 0 or 1 effect — also check Extended (0x0f02) and pick the richer one
+            match probe_protocol(MatrixProtocol::Extended) {
+                Ok(ext_effects) if ext_effects.len() > std_effects.len() => {
+                    result = Some((MatrixProtocol::Extended, ext_effects));
+                }
+                Ok(_) if !std_effects.is_empty() => {
+                    result = Some((MatrixProtocol::Standard, std_effects));
+                }
+                Ok(_) => {
+                    if set_keyboard_color(device, probe_color).is_ok() {
+                        result = Some((
+                            MatrixProtocol::CustomFrame,
+                            vec![KeyboardEffectKind::Static],
+                        ));
+                    }
+                }
+                Err(()) => {
+                    // Transient error during extended probe — do not cache partial result
+                    result = None;
+                }
+            }
+        }
+        Err(()) => {
+            result = None;
+        }
+    }
+
+    if let Some((proto, ref effects)) = result {
+        // Avoid leaving the keyboard stuck on black (0,0,0) after probing
+        let to_restore = restore_effect
+            .filter(|e| effects.contains(&e.kind()))
+            .or_else(|| {
+                effects
+                    .first()
+                    .map(|&kind| KeyboardEffect::from_kind_and_color(kind, Rgb::RAZER_GREEN))
+            });
+        if let Some(eff) = to_restore {
+            let _ = send_keyboard_effect_internal(device, proto, eff, restore_effect.is_some());
+        }
+    }
+
+    if let Some(b) = saved_brightness {
+        if dimmed_for_probe {
+            for attempt in 0..3 {
+                if set_keyboard_brightness(device, b).is_ok() {
+                    break;
+                }
+                if attempt < 2 {
+                    std::thread::sleep(std::time::Duration::from_millis(15));
+                }
+            }
+        }
+    }
+
+    result
 }
 
 /// Gets whether lights stay on when the laptop is closed/sleeping.
@@ -601,18 +902,16 @@ pub fn ensure_normal_device_mode(device: &Device) -> Result<bool> {
     }
 }
 
-/// Gets the current power source / charger type (`0x078c`).
-pub fn get_power_source(device: &Device) -> Result<PowerSource> {
+/// Gets the full charger status (`0x078c`): connected power source (byte 0) and
+/// the laptop's recommended charger wattage tier (byte 1, if reported by the EC).
+pub fn get_charger_info(device: &Device) -> Result<ChargerInfo> {
     let response = device.send(Packet::new(cmd::GET_POWER_SOURCE, &[0x00, 0x00]))?;
-    let byte = response
-        .get_args()
-        .first()
-        .copied()
-        .ok_or(RazerError::InvalidDataSize {
-            expected: 1,
-            actual: 0,
-        })?;
-    Ok(PowerSource::from(byte))
+    ChargerInfo::try_from(response.get_args())
+}
+
+/// Gets the current power source / charger wattage tier (`0x078c`, byte 0).
+pub fn get_power_source(device: &Device) -> Result<PowerSource> {
+    get_charger_info(device).map(|info| info.source)
 }
 
 /// Gets the battery charge limit configuration (enabled state and percentage 50–80%).
@@ -723,5 +1022,86 @@ mod tests {
         // Single LED at last column is valid
         let single = build_matrix_row_args(5, 15, &[Rgb::new(1, 2, 3)]).unwrap();
         assert_eq!(single, vec![0xff, 5, 15, 15, 1, 2, 3]);
+    }
+
+    #[test]
+    fn test_build_standard_effect_args() {
+        let c1 = Rgb::new(0x10, 0x20, 0x30);
+        let c2 = Rgb::new(0x40, 0x50, 0x60);
+        assert_eq!(
+            build_standard_effect_args(KeyboardEffect::Static { color: c1 }),
+            vec![0x06, 0x10, 0x20, 0x30]
+        );
+        assert_eq!(
+            build_standard_effect_args(KeyboardEffect::Breathing {
+                color: c1,
+                color2: None
+            }),
+            vec![0x03, 0x01, 0x10, 0x20, 0x30]
+        );
+        assert_eq!(
+            build_standard_effect_args(KeyboardEffect::Breathing {
+                color: c1,
+                color2: Some(c2)
+            }),
+            vec![0x03, 0x02, 0x10, 0x20, 0x30, 0x40, 0x50, 0x60]
+        );
+        assert_eq!(
+            build_standard_effect_args(KeyboardEffect::Spectrum),
+            vec![0x04]
+        );
+        assert_eq!(
+            build_standard_effect_args(KeyboardEffect::Wave {
+                direction: crate::types::WaveDirection::Left
+            }),
+            vec![0x01, 0x01]
+        );
+        assert_eq!(
+            build_standard_effect_args(KeyboardEffect::Reactive {
+                color: c1,
+                speed: 9
+            }),
+            vec![0x02, 0x03, 0x10, 0x20, 0x30]
+        );
+        assert_eq!(
+            build_standard_effect_args(KeyboardEffect::Starlight {
+                color: c1,
+                color2: None,
+                speed: 0
+            }),
+            vec![0x19, 0x01, 0x01, 0x10, 0x20, 0x30]
+        );
+    }
+
+    #[test]
+    fn test_build_extended_effect_args() {
+        let c1 = Rgb::new(0xaa, 0xbb, 0xcc);
+        assert_eq!(
+            build_extended_effect_args(0x01, KeyboardEffect::Static { color: c1 }),
+            vec![0x01, 0x05, 0x01, 0x00, 0x00, 0x01, 0xaa, 0xbb, 0xcc]
+        );
+        assert_eq!(
+            build_extended_effect_args(0x00, KeyboardEffect::Spectrum),
+            vec![0x00, 0x05, 0x03, 0x00, 0x00, 0x00]
+        );
+        assert_eq!(
+            build_extended_effect_args(
+                0x01,
+                KeyboardEffect::Wave {
+                    direction: crate::types::WaveDirection::Right
+                }
+            ),
+            vec![0x01, 0x05, 0x04, 0x02, 0x28, 0x00]
+        );
+        assert_eq!(
+            build_extended_effect_args(
+                0x01,
+                KeyboardEffect::Reactive {
+                    color: c1,
+                    speed: 2
+                }
+            ),
+            vec![0x01, 0x05, 0x05, 0x00, 0x02, 0x01, 0xaa, 0xbb, 0xcc]
+        );
     }
 }

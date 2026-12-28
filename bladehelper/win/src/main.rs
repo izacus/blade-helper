@@ -7,9 +7,12 @@ fn main() {
 
 #[cfg(windows)]
 mod app {
-    use bladehelper_core::{ipc, DaemonConfig, DeviceSnapshot, Request, Response};
+    use bladehelper_core::{
+        ipc, is_dynamic_lighting_enabled_for_pid, DaemonConfig, DeviceSnapshot, Request, Response,
+    };
     use bladehelper_win::battery_power::{read_battery_telemetry, BatteryTelemetry};
     use bladehelper_win::capabilities::UiCapabilities;
+    use bladehelper_win::color_picker;
     use bladehelper_win::display::{
         query_internal_display, set_internal_drr, set_internal_refresh_rate, InternalDisplayState,
     };
@@ -19,14 +22,18 @@ mod app {
         PhysicalRect,
     };
     use librazer::types::{
-        BatteryChargeLimit, CpuBoost, FanMode, FnKeyMode, GpuBoost, LogoMode, MaxFanSpeedMode,
-        OneTimeCharge, PerfMode, PowerSource,
+        BatteryChargeLimit, CpuBoost, FanMode, FnKeyMode, GpuBoost, KeyboardEffect,
+        KeyboardEffectKind, LogoMode, MaxFanSpeedMode, OneTimeCharge, PerfMode, PowerSource, Rgb,
+        WaveDirection,
     };
     use log::{debug, error, warn};
-    use slint::{CloseRequestResponse, ComponentHandle, SharedString, Timer, TimerMode};
+    use slint::{
+        CloseRequestResponse, Color, ComponentHandle, Model, ModelRc, SharedString, Timer,
+        TimerMode, VecModel,
+    };
     use std::cell::{Cell, RefCell};
     use std::rc::Rc;
-    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU64, Ordering};
     use std::sync::{mpsc, OnceLock};
     use std::time::{Duration, Instant};
     use tray_icon::{menu::MenuEvent, MouseButton, MouseButtonState, TrayIcon, TrayIconEvent};
@@ -60,6 +67,19 @@ mod app {
 
     /// Set to true when the user manually drags the flyout; reset to false when re-opened from tray.
     static USER_DRAGGED: AtomicBool = AtomicBool::new(false);
+    /// Set to true while a native Win32 modal dialog (e.g. Color Picker) is open so focus-loss
+    /// auto-hide never dismisses the popup out from under the dialog.
+    static MODAL_DIALOG_OPEN: AtomicBool = AtomicBool::new(false);
+    /// Tracks the last PID for which a `ProbeKeyboardEffects` request succeeded with effects.
+    static PROBED_EFFECTS_PID: AtomicU16 = AtomicU16::new(0);
+    /// Guards against dispatching duplicate concurrent `ProbeKeyboardEffects` requests.
+    static PROBE_IN_FLIGHT: AtomicBool = AtomicBool::new(false);
+    /// Monotonic generation incremented on every user-initiated keyboard effect mutation so
+    /// stale 2.5s `GetStatus` responses never snap UI controls back mid-edit.
+    static KBD_MUTATION_GEN: AtomicU64 = AtomicU64::new(0);
+    /// Incremented whenever the popup hides or Dynamic Lighting turns on so an in-flight
+    /// Color Picker closing with OK is ignored cleanly.
+    static PICKER_CANCEL_SEQ: AtomicU64 = AtomicU64::new(0);
 
     const SINGLE_INSTANCE_MUTEX: &str = "Local\\BladeHelperWinSingleInstance\0";
     const SHOW_WINDOW_EVENT: &str = "Local\\BladeHelperWinShowEvent\0";
@@ -531,9 +551,54 @@ mod app {
         static TRAY_ICON: RefCell<Option<TrayIcon>> = const { RefCell::new(None) };
         static LAST_TOOLTIP: RefCell<String> = const { RefCell::new(String::new()) };
         static ACTIVE_WINDOW: RefCell<Option<MainWindow>> = const { RefCell::new(None) };
-        static CACHED_SNAPSHOT: RefCell<Option<(DeviceSnapshot, BatteryTelemetry)>> =
+        static CACHED_SNAPSHOT: RefCell<Option<(DeviceSnapshot, BatteryTelemetry, bool)>> =
             const { RefCell::new(None) };
         static CACHED_DISPLAY: RefCell<Option<InternalDisplayState>> = const { RefCell::new(None) };
+        static CACHED_KBD_EFFECTS: RefCell<Vec<KeyboardEffectKind>> =
+            const { RefCell::new(Vec::new()) };
+        static SELECTED_KBD_COLOR: Cell<Rgb> = const { Cell::new(Rgb::RAZER_GREEN) };
+        static SELECTED_KBD_COLOR2: Cell<Rgb> = const { Cell::new(Rgb::new(0, 0, 0)) };
+        static SELECTED_KBD_SPEED: Cell<u8> = const { Cell::new(2) };
+        static SELECTED_KBD_DIRECTION: Cell<WaveDirection> = const { Cell::new(WaveDirection::Right) };
+        static MODAL_CLOSED_AT: Cell<Option<Instant>> = const { Cell::new(None) };
+    }
+
+    fn format_color_accessible_text(rgb: Rgb, is_secondary: bool) -> SharedString {
+        if is_secondary && rgb == Rgb::new(0, 0, 0) {
+            SharedString::from("Off (#000000)")
+        } else {
+            SharedString::from(rgb.to_string())
+        }
+    }
+
+    fn build_effect_from_ui_state(
+        kind: KeyboardEffectKind,
+        color1: Rgb,
+        color2: Rgb,
+        speed: u8,
+        direction: WaveDirection,
+    ) -> KeyboardEffect {
+        if kind == KeyboardEffectKind::Wave {
+            return KeyboardEffect::Wave { direction };
+        }
+        let secondary = (color2 != Rgb::new(0, 0, 0)).then_some(color2);
+        KeyboardEffect::from_kind_and_params(kind, color1, secondary, speed)
+    }
+
+    fn speed_to_index(speed: u8) -> i32 {
+        match speed.clamp(1, 3) {
+            1 => 0,
+            2 => 1,
+            _ => 2,
+        }
+    }
+
+    fn index_to_speed(idx: i32) -> u8 {
+        match idx {
+            0 => 1,
+            1 => 2,
+            _ => 3,
+        }
     }
 
     fn with_active_window(f: impl FnOnce(&MainWindow)) {
@@ -573,7 +638,13 @@ mod app {
         });
     }
 
-    fn apply_snapshot(ui: &MainWindow, snap: &DeviceSnapshot, bat: &BatteryTelemetry) {
+    fn apply_snapshot(
+        ui: &MainWindow,
+        snap: &DeviceSnapshot,
+        bat: &BatteryTelemetry,
+        dl_enabled: bool,
+        apply_kbd_effect_state: bool,
+    ) {
         set_tray_tooltip(&format_tray_tooltip(snap.perf_mode, snap.power_source));
         ui.set_connected(true);
         ui.set_device_name(SharedString::from(format!(
@@ -612,8 +683,10 @@ mod app {
         ui.set_has_battery_care(caps.has_battery_care_section);
         ui.set_has_keyboard_section(caps.has_keyboard_section);
         ui.set_has_kbd_backlight(caps.has_kbd_backlight);
+        ui.set_has_kbd_rgb(caps.has_kbd_rgb);
         ui.set_has_fn_key_row(caps.has_fn_key_row);
         ui.set_has_lid_logo(caps.has_lighting_section);
+        ui.set_dynamic_lighting_enabled(dl_enabled);
 
         if let Some(mode) = snap.perf_mode {
             ui.set_perf_mode_index(perf_mode_to_index(mode));
@@ -673,6 +746,72 @@ mod app {
         if let Some(b) = snap.keyboard_brightness {
             ui.set_keyboard_brightness(b as i32);
         }
+        if caps.has_kbd_rgb && apply_kbd_effect_state {
+            let effects: Vec<KeyboardEffectKind> = if snap.supported_keyboard_effects.is_empty() {
+                vec![KeyboardEffectKind::Static]
+            } else {
+                snap.supported_keyboard_effects.clone()
+            };
+            let desired_names: Vec<SharedString> = effects
+                .iter()
+                .map(|k| SharedString::from(k.display_name()))
+                .collect();
+            let existing = ui.get_kbd_effect_names();
+            let model_matches = existing.row_count() == desired_names.len()
+                && desired_names
+                    .iter()
+                    .enumerate()
+                    .all(|(i, name)| existing.row_data(i).as_ref() == Some(name));
+            if !model_matches {
+                ui.set_kbd_effect_names(ModelRc::from(Rc::new(VecModel::from(desired_names))));
+            }
+            CACHED_KBD_EFFECTS.with(|slot| *slot.borrow_mut() = effects.clone());
+
+            let active_kind = snap
+                .keyboard_effect
+                .map(|e| e.kind())
+                .unwrap_or(effects[0]);
+            let active_idx = effects
+                .iter()
+                .position(|&k| k == active_kind)
+                .unwrap_or(0);
+            if ui.get_kbd_effect_index() != active_idx as i32 {
+                ui.set_kbd_effect_index(active_idx as i32);
+            }
+            ui.set_kbd_effect_uses_color(active_kind.uses_color());
+            ui.set_kbd_effect_uses_color2(active_kind.uses_secondary_color());
+            ui.set_kbd_effect_uses_speed(active_kind.uses_speed());
+            ui.set_kbd_effect_uses_direction(active_kind == KeyboardEffectKind::Wave);
+
+            if let Some(color) = snap.keyboard_effect.and_then(|e| e.primary_color()) {
+                SELECTED_KBD_COLOR.with(|slot| slot.set(color));
+            }
+            if let Some(eff) = snap.keyboard_effect {
+                if eff.kind().uses_secondary_color() {
+                    SELECTED_KBD_COLOR2.with(|slot| {
+                        slot.set(eff.secondary_color().unwrap_or(Rgb::new(0, 0, 0)));
+                    });
+                }
+                if let KeyboardEffect::Wave { direction } = eff {
+                    SELECTED_KBD_DIRECTION.with(|slot| slot.set(direction));
+                }
+                if let Some(spd) = eff.speed() {
+                    SELECTED_KBD_SPEED.with(|slot| slot.set(spd.clamp(1, 3)));
+                }
+            }
+            let spd_idx = speed_to_index(SELECTED_KBD_SPEED.with(|slot| slot.get()));
+            if ui.get_kbd_effect_speed_index() != spd_idx {
+                ui.set_kbd_effect_speed_index(spd_idx);
+            }
+            let swatch = SELECTED_KBD_COLOR.with(|slot| slot.get());
+            ui.set_kbd_color(Color::from_rgb_u8(swatch.r, swatch.g, swatch.b));
+            ui.set_kbd_color_text(format_color_accessible_text(swatch, false));
+            let swatch2 = SELECTED_KBD_COLOR2.with(|slot| slot.get());
+            ui.set_kbd_color2(Color::from_rgb_u8(swatch2.r, swatch2.g, swatch2.b));
+            ui.set_kbd_color2_text(format_color_accessible_text(swatch2, true));
+            let dir = SELECTED_KBD_DIRECTION.with(|slot| slot.get());
+            ui.set_kbd_wave_direction(if dir == WaveDirection::Left { 0 } else { 1 });
+        }
         if let Some(fn_key) = snap.fn_key_mode {
             ui.set_fn_key_index(match fn_key {
                 FnKeyMode::Function => 0,
@@ -701,7 +840,7 @@ mod app {
     }
 
     enum WorkerCmd {
-        Ipc { request: Request },
+        Ipc { request: Request, kbd_gen: u64 },
         QueryDisplay,
         SetDisplayHz { hz: u32 },
         SetDisplayDrr { enable: bool },
@@ -715,26 +854,52 @@ mod app {
             std::thread::spawn(move || {
                 while let Ok(cmd) = rx.recv() {
                     match cmd {
-                        WorkerCmd::Ipc { request } => {
+                        WorkerCmd::Ipc { request, kbd_gen } => {
                             let is_status_poll = matches!(request, Request::GetStatus);
+                            let is_probe = matches!(request, Request::ProbeKeyboardEffects);
                             let res = ipc::send_default_request(&request);
-                            let bat = if matches!(res, Ok(Response::Status { .. })) {
-                                Some(read_battery_telemetry())
-                            } else {
-                                None
+                            if is_probe {
+                                PROBE_IN_FLIGHT.store(false, Ordering::Release);
+                            }
+                            let (bat, dl_enabled) = match &res {
+                                Ok(Response::Status { snapshot }) => (
+                                    Some(read_battery_telemetry()),
+                                    is_dynamic_lighting_enabled_for_pid(snapshot.pid),
+                                ),
+                                _ => (None, false),
                             };
                             let _ = slint::invoke_from_event_loop(move || match res {
                                 Ok(Response::Status { snapshot }) => {
                                     let bat = bat.unwrap_or_default();
+                                    if !snapshot.supported_keyboard_effects.is_empty() {
+                                        PROBED_EFFECTS_PID.store(snapshot.pid, Ordering::Release);
+                                    }
+                                    // If Dynamic Lighting turned on while a Color Picker is open, close it cleanly
+                                    if dl_enabled && MODAL_DIALOG_OPEN.load(Ordering::Acquire) {
+                                        PICKER_CANCEL_SEQ.fetch_add(1, Ordering::AcqRel);
+                                        color_picker::close_active_picker();
+                                    }
+                                    let should_probe_effects = snapshot
+                                        .features
+                                        .iter()
+                                        .any(|f| f == librazer::feature::KBDRGB)
+                                        && !dl_enabled
+                                        && snapshot.supported_keyboard_effects.is_empty()
+                                        && PROBED_EFFECTS_PID.load(Ordering::Acquire)
+                                            != snapshot.pid
+                                        && !PROBE_IN_FLIGHT.swap(true, Ordering::AcqRel);
                                     set_tray_tooltip(&format_tray_tooltip(
                                         snapshot.perf_mode,
                                         snapshot.power_source,
                                     ));
                                     CACHED_SNAPSHOT.with(|slot| {
-                                        *slot.borrow_mut() = Some((*snapshot.clone(), bat.clone()));
+                                        *slot.borrow_mut() =
+                                            Some((*snapshot.clone(), bat.clone(), dl_enabled));
                                     });
+                                    let apply_kbd =
+                                        kbd_gen >= KBD_MUTATION_GEN.load(Ordering::Acquire);
                                     with_active_window(|w| {
-                                        apply_snapshot(w, &snapshot, &bat);
+                                        apply_snapshot(w, &snapshot, &bat, dl_enabled, apply_kbd);
                                         if w.window().is_visible() {
                                             apply_monitor_bounds(w, false);
                                             Timer::single_shot(Duration::from_millis(20), || {
@@ -742,6 +907,9 @@ mod app {
                                             });
                                         }
                                     });
+                                    if should_probe_effects {
+                                        send_and_update(Request::ProbeKeyboardEffects);
+                                    }
                                 }
                                 Ok(Response::Pong) => {}
                                 Ok(Response::Error { message }) => {
@@ -764,6 +932,7 @@ mod app {
                                 }
                                 Err(e) => {
                                     debug!("IPC request failed: {}", e);
+                                    PROBED_EFFECTS_PID.store(0, Ordering::Release);
                                     set_tray_tooltip("BladeHelper — Service Offline");
                                     CACHED_SNAPSHOT.with(|slot| *slot.borrow_mut() = None);
                                     with_active_window(|w| {
@@ -838,7 +1007,24 @@ mod app {
     }
 
     fn send_and_update(request: Request) {
-        let _ = worker_tx().send(WorkerCmd::Ipc { request });
+        let kbd_gen = if matches!(
+            request,
+            Request::SetKeyboardEffect { .. } | Request::SetKeyboardColor { .. }
+        ) {
+            KBD_MUTATION_GEN.fetch_add(1, Ordering::AcqRel) + 1
+        } else {
+            KBD_MUTATION_GEN.load(Ordering::Acquire)
+        };
+        let _ = worker_tx().send(WorkerCmd::Ipc { request, kbd_gen });
+    }
+
+    fn base_daemon_config() -> DaemonConfig {
+        CACHED_SNAPSHOT.with(|slot| {
+            slot.borrow()
+                .as_ref()
+                .map(|(snap, _, _)| snap.config.clone())
+                .unwrap_or_default()
+        })
     }
 
     /// Attaches all UI callbacks to a freshly created `MainWindow`.
@@ -967,14 +1153,11 @@ mod app {
             let weak = ui.as_weak();
             ui.on_auto_switch_changed(move |enabled, ac_idx, bat_idx| {
                 if let Some(w) = weak.upgrade() {
-                    let config = DaemonConfig {
-                        auto_switch_power_profile: enabled,
-                        ac_perf_mode: ac_index_to_perf_mode(ac_idx),
-                        battery_perf_mode: battery_index_to_perf_mode(bat_idx),
-                        poll_interval_ms: 2000,
-                        disable_lid_logo_on_battery: w.get_disable_lid_logo_on_battery(),
-                        ..DaemonConfig::default()
-                    };
+                    let mut config = base_daemon_config();
+                    config.auto_switch_power_profile = enabled;
+                    config.ac_perf_mode = ac_index_to_perf_mode(ac_idx);
+                    config.battery_perf_mode = battery_index_to_perf_mode(bat_idx);
+                    config.disable_lid_logo_on_battery = w.get_disable_lid_logo_on_battery();
                     send_and_update(Request::UpdateConfig { config });
                 }
             });
@@ -1012,6 +1195,195 @@ mod app {
                 brightness: brightness.clamp(0, 255) as u8,
             });
         });
+        {
+            let weak = ui.as_weak();
+            ui.on_kbd_effect_selected(move |idx| {
+                let kind = CACHED_KBD_EFFECTS.with(|slot| {
+                    let list = slot.borrow();
+                    list.get(idx as usize).copied().unwrap_or(KeyboardEffectKind::Static)
+                });
+                let color1 = SELECTED_KBD_COLOR.with(|slot| slot.get());
+                let color2 = SELECTED_KBD_COLOR2.with(|slot| slot.get());
+                let speed = SELECTED_KBD_SPEED.with(|slot| slot.get());
+                let direction = SELECTED_KBD_DIRECTION.with(|slot| slot.get());
+                if let Some(w) = weak.upgrade() {
+                    w.set_kbd_effect_uses_color(kind.uses_color());
+                    w.set_kbd_effect_uses_color2(kind.uses_secondary_color());
+                    w.set_kbd_effect_uses_speed(kind.uses_speed());
+                    w.set_kbd_effect_uses_direction(kind == KeyboardEffectKind::Wave);
+                    w.set_kbd_effect_speed_index(speed_to_index(speed));
+                    w.set_kbd_wave_direction(if direction == WaveDirection::Left { 0 } else { 1 });
+                }
+                let effect = build_effect_from_ui_state(kind, color1, color2, speed, direction);
+                send_and_update(Request::SetKeyboardEffect { effect });
+            });
+        }
+        {
+            ui.on_kbd_wave_direction_selected(move |dir_idx| {
+                let direction = if dir_idx == 0 {
+                    WaveDirection::Left
+                } else {
+                    WaveDirection::Right
+                };
+                SELECTED_KBD_DIRECTION.with(|slot| slot.set(direction));
+                let effect = KeyboardEffect::Wave { direction };
+                send_and_update(Request::SetKeyboardEffect { effect });
+            });
+        }
+        {
+            let weak = ui.as_weak();
+            ui.on_kbd_speed_selected(move |speed_idx| {
+                let speed = index_to_speed(speed_idx);
+                SELECTED_KBD_SPEED.with(|slot| slot.set(speed));
+                let color1 = SELECTED_KBD_COLOR.with(|slot| slot.get());
+                let color2 = SELECTED_KBD_COLOR2.with(|slot| slot.get());
+                let direction = SELECTED_KBD_DIRECTION.with(|slot| slot.get());
+                let kind = weak
+                    .upgrade()
+                    .map(|w| {
+                        let idx = w.get_kbd_effect_index();
+                        CACHED_KBD_EFFECTS.with(|slot| {
+                            slot.borrow()
+                                .get(idx as usize)
+                                .copied()
+                                .unwrap_or(KeyboardEffectKind::Static)
+                        })
+                    })
+                    .unwrap_or(KeyboardEffectKind::Static);
+                if kind.uses_speed() {
+                    let effect =
+                        build_effect_from_ui_state(kind, color1, color2, speed, direction);
+                    send_and_update(Request::SetKeyboardEffect { effect });
+                }
+            });
+        }
+        ui.on_focus_active_picker(|| {
+            color_picker::focus_active_picker();
+        });
+        {
+            let weak = ui.as_weak();
+            ui.on_kbd_color_picker_clicked(move |slot_idx| {
+                // If a Color Picker dialog is already open, bring it back to front.
+                if MODAL_DIALOG_OPEN.swap(true, Ordering::AcqRel) {
+                    color_picker::focus_active_picker();
+                    return;
+                }
+
+                let opened_kind = weak
+                    .upgrade()
+                    .map(|w| {
+                        w.set_modal_picker_open(true);
+                        let idx = w.get_kbd_effect_index();
+                        CACHED_KBD_EFFECTS.with(|slot| {
+                            slot.borrow()
+                                .get(idx as usize)
+                                .copied()
+                                .unwrap_or(KeyboardEffectKind::Static)
+                        })
+                    })
+                    .unwrap_or(KeyboardEffectKind::Static);
+
+                let cancel_epoch = PICKER_CANCEL_SEQ.load(Ordering::Acquire);
+                let initial = if slot_idx == 1 {
+                    SELECTED_KBD_COLOR2.with(|slot| slot.get())
+                } else {
+                    SELECTED_KBD_COLOR.with(|slot| slot.get())
+                };
+                let hwnd = find_own_bladehelper_hwnd();
+                let anchor_rect = if !hwnd.is_null() {
+                    let mut r = RECT {
+                        left: 0,
+                        top: 0,
+                        right: 0,
+                        bottom: 0,
+                    };
+                    if unsafe { GetWindowRect(hwnd, &mut r) } != 0 {
+                        Some((r.left, r.top, r.right, r.bottom))
+                    } else {
+                        None
+                    }
+                } else {
+                    None
+                };
+                let return_hwnd = hwnd as isize;
+
+                // Run ChooseColorW on its own OS thread so it never blocks or re-enters
+                // Winit/Slint's event loop (which causes re-entrancy crashes/hangs).
+                let weak_pick = weak.clone();
+                let spawn_res = std::thread::Builder::new()
+                    .name("color-picker".to_string())
+                    .spawn(move || {
+                        let picked =
+                            color_picker::pick_color(initial, anchor_rect, return_hwnd);
+                        let delivered = slint::invoke_from_event_loop(move || {
+                            let h = find_own_bladehelper_hwnd();
+                            if !h.is_null() {
+                                unsafe {
+                                    SetForegroundWindow(h);
+                                }
+                            }
+                            MODAL_CLOSED_AT.with(|slot| slot.set(Some(Instant::now())));
+                            MODAL_DIALOG_OPEN.store(false, Ordering::Release);
+                            if let Some(w) = weak_pick.upgrade() {
+                                w.set_modal_picker_open(false);
+                            }
+
+                            // Ignore pick if popup was hidden or Dynamic Lighting took over mid-pick
+                            if PICKER_CANCEL_SEQ.load(Ordering::Acquire) != cancel_epoch {
+                                return;
+                            }
+                            let dl_now = CACHED_SNAPSHOT.with(|slot| {
+                                slot.borrow().as_ref().is_some_and(|(_, _, dl)| *dl)
+                            });
+                            if dl_now {
+                                return;
+                            }
+
+                            if let Some(rgb) = picked {
+                                if slot_idx == 1 {
+                                    SELECTED_KBD_COLOR2.with(|slot| slot.set(rgb));
+                                } else {
+                                    SELECTED_KBD_COLOR.with(|slot| slot.set(rgb));
+                                }
+                                let color1 = SELECTED_KBD_COLOR.with(|slot| slot.get());
+                                let color2 = SELECTED_KBD_COLOR2.with(|slot| slot.get());
+                                let speed = SELECTED_KBD_SPEED.with(|slot| slot.get());
+                                let direction = SELECTED_KBD_DIRECTION.with(|slot| slot.get());
+                                if let Some(w) = weak_pick.upgrade() {
+                                    if slot_idx == 1 {
+                                        w.set_kbd_color2(Color::from_rgb_u8(rgb.r, rgb.g, rgb.b));
+                                        w.set_kbd_color2_text(format_color_accessible_text(
+                                            rgb, true,
+                                        ));
+                                    } else {
+                                        w.set_kbd_color(Color::from_rgb_u8(rgb.r, rgb.g, rgb.b));
+                                        w.set_kbd_color_text(format_color_accessible_text(
+                                            rgb, false,
+                                        ));
+                                    }
+                                }
+                                let effect = build_effect_from_ui_state(
+                                    opened_kind,
+                                    color1,
+                                    color2,
+                                    speed,
+                                    direction,
+                                );
+                                send_and_update(Request::SetKeyboardEffect { effect });
+                            }
+                        });
+                        if delivered.is_err() {
+                            MODAL_DIALOG_OPEN.store(false, Ordering::Release);
+                        }
+                    });
+                if spawn_res.is_err() {
+                    MODAL_DIALOG_OPEN.store(false, Ordering::Release);
+                    if let Some(w) = weak.upgrade() {
+                        w.set_modal_picker_open(false);
+                    }
+                }
+            });
+        }
         ui.on_fn_key_selected(|idx| {
             let mode = if idx == 1 {
                 FnKeyMode::Multimedia
@@ -1032,16 +1404,12 @@ mod app {
             let weak = ui.as_weak();
             ui.on_disable_lid_logo_on_battery_toggled(move |disable| {
                 if let Some(w) = weak.upgrade() {
-                    let config = DaemonConfig {
-                        auto_switch_power_profile: w.get_auto_switch_power(),
-                        ac_perf_mode: ac_index_to_perf_mode(w.get_ac_profile_index()),
-                        battery_perf_mode: battery_index_to_perf_mode(
-                            w.get_battery_profile_index(),
-                        ),
-                        poll_interval_ms: 2000,
-                        disable_lid_logo_on_battery: disable,
-                        ..DaemonConfig::default()
-                    };
+                    let mut config = base_daemon_config();
+                    config.auto_switch_power_profile = w.get_auto_switch_power();
+                    config.ac_perf_mode = ac_index_to_perf_mode(w.get_ac_profile_index());
+                    config.battery_perf_mode =
+                        battery_index_to_perf_mode(w.get_battery_profile_index());
+                    config.disable_lid_logo_on_battery = disable;
                     send_and_update(Request::UpdateConfig { config });
                 }
             });
@@ -1113,6 +1481,12 @@ mod app {
                 pt.stop();
                 at.stop();
 
+                // Close any open native Color Picker dialog so it is never orphaned as HWND_TOPMOST
+                if MODAL_DIALOG_OPEN.load(Ordering::Acquire) {
+                    PICKER_CANCEL_SEQ.fetch_add(1, Ordering::AcqRel);
+                    color_picker::close_active_picker();
+                }
+
                 let mut is_visible = false;
                 with_active_window(|w| {
                     // Cancel any active slider drag before synthetic pointer release
@@ -1176,8 +1550,8 @@ mod app {
                     wire_window_callbacks(&ui, hide_for_win.clone());
                     // Pre-populate immediately from last cached telemetry (no blank flash)
                     CACHED_SNAPSHOT.with(|slot| {
-                        if let Some((ref snap, ref bat)) = *slot.borrow() {
-                            apply_snapshot(&ui, snap, bat);
+                        if let Some((ref snap, ref bat, dl_enabled)) = *slot.borrow() {
+                            apply_snapshot(&ui, snap, bat, dl_enabled, true);
                         }
                     });
                     CACHED_DISPLAY.with(|slot| {
@@ -1248,6 +1622,17 @@ mod app {
                 let focused_f = focused.clone();
                 let hide_f = hide_for_win.clone();
                 ft.start(TimerMode::Repeated, Duration::from_millis(120), move || {
+                    if MODAL_DIALOG_OPEN.load(Ordering::Acquire) {
+                        return;
+                    }
+                    // Allow a brief grace window after closing a modal dialog for Windows to hand
+                    // foreground focus back to BladeHelper so focus-loss auto-hide never fires prematurely.
+                    if let Some(closed_at) = MODAL_CLOSED_AT.with(|slot| slot.get()) {
+                        if closed_at.elapsed() < Duration::from_millis(350) {
+                            return;
+                        }
+                        MODAL_CLOSED_AT.with(|slot| slot.set(None));
+                    }
                     if let Some(t) = shown_f.get() {
                         if is_own_window_foreground() {
                             focused_f.set(true);
@@ -1382,6 +1767,9 @@ mod app {
                     });
                 });
             } else if event.id == quit_id {
+                // Close any active native Color Picker before tearing down the event loop
+                PICKER_CANCEL_SEQ.fetch_add(1, Ordering::AcqRel);
+                color_picker::close_active_picker();
                 // Non-blocking exit: restore descriptor exit mode on a background thread then quit
                 std::thread::spawn(|| {
                     let _ = ipc::send_default_request(&Request::RestoreExitMode);

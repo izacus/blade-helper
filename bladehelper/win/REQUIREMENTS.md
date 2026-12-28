@@ -8,7 +8,7 @@
 
 1. **System Tray Presence**:
    - Displays a custom Razer-inspired neon-green emblem (distinct non-trademarked interlocking cyber-blade design) in the Windows system tray and in the popup header.
-   - Displays a live tray tooltip with the active performance profile and power source (e.g., `BladeHelper — Performance (USB-C)`, `BladeHelper — Balanced (AC)`, `BladeHelper — Battery Saver (On Battery)`, or `BladeHelper — Service Offline`), kept fresh on status snapshots and throttled hover (`TrayIconEvent::Enter`, zero idle polling).
+   - Displays a live tray tooltip with the active performance profile and power source (e.g., `BladeHelper — Performance (USB-C 100W)`, `BladeHelper — Balanced (AC 200W)`, `BladeHelper — Battery Saver (On Battery)`, or `BladeHelper — Service Offline`), kept fresh on status snapshots and throttled hover (`TrayIconEvent::Enter`, zero idle polling).
    - **Left-click** on the tray icon opens/toggles the popup window (never opens the context menu), with a bounce-back guard when focus-loss auto-hide fires on mouse-down.
    - **Right-click** on the tray icon opens the context menu (`Show BladeHelper`, `Exit`).
 2. **Exit, Window Lifecycle, Daemon Backoff & Auto-Resume**:
@@ -64,7 +64,8 @@ All sections and individual controls are strictly capability-gated from the devi
    - Toggle between lowest (e.g. `60Hz`) and maximum (e.g. `120Hz` / `240Hz`) refresh rate on the built-in panel via Windows Display APIs (`QueryDisplayConfig` / `SetDisplayConfig`).
    - `"Dynamic refresh rate"` checkbox toggling Windows 11 DRR (`DISPLAYCONFIG_PATH_BOOST_REFRESH_RATE = 0x10` at `min_hz` base rate, validated via `SDC_VALIDATE`), keeping the max-Hz pill (`120Hz`) highlighted when DRR is active.
 5. **Laptop Keyboard** *(shown when supported)*:
-   - Keyboard backlight brightness slider (0–100%), `Top Row` (`F1–F12` vs. `Media`) toggle, and `"Keyboard RGB (Windows Dynamic Lighting) ↗"` shortcut opening `ms-settings:personalization-lighting`.
+   - Keyboard backlight brightness slider (0–100%), `Top Row` (`F1–F12` vs. `Media`) toggle, and (when `kbd-rgb` is supported) a compact G-Helper-style `Color` row split 50/50 between an effect dropdown (`Static`, `Breathing`, `Spectrum`, `Wave`, `Reactive`, `Starlight`, dynamically probed once per `(model, firmware)` and cached in `hardware_cache.toml`) and collapsed color-square buttons (1 square for single-color effects, 2 squares for dual-color effects like `Breathing`/`Starlight`, a `Fast` / `Medium` / `Slow` speed dropdown for `Reactive`/`Starlight`, or `← Left` / `Right →` pills for `Wave`) launching the native Windows Color Picker (`ChooseColorW` on a dedicated thread).
+   - When Windows 11 Dynamic Lighting is enabled for this Razer device (`HKCU\Software\Microsoft\Lighting\AmbientLightingEnabled == 1` and the matching `Devices\HID#VID_1532&PID_XXXX...` entry is enabled), both the keyboard color UI row and daemon EC effect writes are automatically disabled/suppressed so Windows Dynamic Lighting remains uninterrupted, and the shortcut link beneath displays `"Controlled by Windows Dynamic Lighting ↗"` (`ms-settings:personalization-lighting`).
    - Configuring `Top Row` ensures Razer Normal device mode (`0x0004` = `0x00`) so hardware `Fn` hotkeys work natively.
 6. **Lighting** *(separate section, shown when lid logo is supported)*:
    - Lid Logo mode pills (`Off`, `Static`, `Breathing`) styled with the Windows OS accent color, plus `"Disable lid logo on battery"` checkbox.

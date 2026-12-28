@@ -1,5 +1,5 @@
 use crate::feature;
-use crate::types::PerfMode;
+use crate::types::{KeyboardEffectKind, MatrixProtocol, PerfMode};
 
 // model_number_prefix shall conform to https://mysupport.razer.com/app/answers/detail/a_id/5481
 #[derive(Debug, Clone)]
@@ -16,6 +16,10 @@ pub struct Descriptor {
     pub exit_perf_mode_ac: PerfMode,
     /// Performance mode to restore on battery when the management app exits.
     pub exit_perf_mode_battery: PerfMode,
+    /// Optional hardware keyboard matrix protocol (`None` triggers one-time runtime probing).
+    pub matrix_protocol: Option<MatrixProtocol>,
+    /// Optional supported hardware keyboard lighting effects (`None` triggers one-time runtime probing).
+    pub keyboard_effects: Option<&'static [KeyboardEffectKind]>,
 }
 
 impl Descriptor {
@@ -49,6 +53,8 @@ pub const SUPPORTED: &[Descriptor] = &[
         perf_modes: &[PerfMode::Silent, PerfMode::Balanced, PerfMode::Custom],
         exit_perf_mode_ac: PerfMode::Balanced,
         exit_perf_mode_battery: PerfMode::Balanced,
+        matrix_protocol: None,
+        keyboard_effects: None,
     },
     Descriptor {
         model_number_prefix: "RZ09-0427",
@@ -71,6 +77,8 @@ pub const SUPPORTED: &[Descriptor] = &[
         ],
         exit_perf_mode_ac: PerfMode::Balanced,
         exit_perf_mode_battery: PerfMode::Balanced,
+        matrix_protocol: None,
+        keyboard_effects: None,
     },
     Descriptor {
         model_number_prefix: "RZ09-0421",
@@ -93,6 +101,8 @@ pub const SUPPORTED: &[Descriptor] = &[
         ],
         exit_perf_mode_ac: PerfMode::Balanced,
         exit_perf_mode_battery: PerfMode::Balanced,
+        matrix_protocol: None,
+        keyboard_effects: None,
     },
     Descriptor {
         model_number_prefix: "RZ09-0423",
@@ -115,6 +125,8 @@ pub const SUPPORTED: &[Descriptor] = &[
         ],
         exit_perf_mode_ac: PerfMode::Balanced,
         exit_perf_mode_battery: PerfMode::Balanced,
+        matrix_protocol: None,
+        keyboard_effects: None,
     },
     Descriptor {
         model_number_prefix: "RZ09-0482",
@@ -131,6 +143,8 @@ pub const SUPPORTED: &[Descriptor] = &[
         perf_modes: &[PerfMode::Silent, PerfMode::Balanced, PerfMode::Custom],
         exit_perf_mode_ac: PerfMode::Balanced,
         exit_perf_mode_battery: PerfMode::Balanced,
+        matrix_protocol: None,
+        keyboard_effects: None,
     },
     Descriptor {
         model_number_prefix: "RZ09-0485",
@@ -148,6 +162,8 @@ pub const SUPPORTED: &[Descriptor] = &[
         perf_modes: &[PerfMode::Silent, PerfMode::Balanced, PerfMode::Custom],
         exit_perf_mode_ac: PerfMode::Balanced,
         exit_perf_mode_battery: PerfMode::Balanced,
+        matrix_protocol: None,
+        keyboard_effects: None,
     },
     Descriptor {
         model_number_prefix: "RZ09-0483",
@@ -165,6 +181,8 @@ pub const SUPPORTED: &[Descriptor] = &[
         perf_modes: &[PerfMode::Silent, PerfMode::Balanced, PerfMode::Custom],
         exit_perf_mode_ac: PerfMode::Balanced,
         exit_perf_mode_battery: PerfMode::Balanced,
+        matrix_protocol: None,
+        keyboard_effects: None,
     },
     Descriptor {
         model_number_prefix: "RZ09-0484",
@@ -182,6 +200,8 @@ pub const SUPPORTED: &[Descriptor] = &[
         perf_modes: &[PerfMode::Silent, PerfMode::Balanced, PerfMode::Custom],
         exit_perf_mode_ac: PerfMode::Balanced,
         exit_perf_mode_battery: PerfMode::Balanced,
+        matrix_protocol: None,
+        keyboard_effects: None,
     },
     Descriptor {
         model_number_prefix: "RZ09-0508",
@@ -198,6 +218,8 @@ pub const SUPPORTED: &[Descriptor] = &[
         perf_modes: &[PerfMode::Silent, PerfMode::Balanced, PerfMode::Custom],
         exit_perf_mode_ac: PerfMode::Balanced,
         exit_perf_mode_battery: PerfMode::Balanced,
+        matrix_protocol: None,
+        keyboard_effects: None,
     },
     Descriptor {
         model_number_prefix: "RZ09-0510",
@@ -215,6 +237,8 @@ pub const SUPPORTED: &[Descriptor] = &[
         perf_modes: &[PerfMode::Silent, PerfMode::Balanced, PerfMode::Custom],
         exit_perf_mode_ac: PerfMode::Balanced,
         exit_perf_mode_battery: PerfMode::Balanced,
+        matrix_protocol: None,
+        keyboard_effects: None,
     },
     Descriptor {
         model_number_prefix: "RZ09-0509",
@@ -232,6 +256,8 @@ pub const SUPPORTED: &[Descriptor] = &[
         perf_modes: &[PerfMode::Silent, PerfMode::Balanced, PerfMode::Custom],
         exit_perf_mode_ac: PerfMode::Balanced,
         exit_perf_mode_battery: PerfMode::Balanced,
+        matrix_protocol: None,
+        keyboard_effects: None,
     },
     Descriptor {
         model_number_prefix: "RZ09-0530",
@@ -257,6 +283,8 @@ pub const SUPPORTED: &[Descriptor] = &[
         ],
         exit_perf_mode_ac: PerfMode::Performance,
         exit_perf_mode_battery: PerfMode::BatteryBalanced,
+        matrix_protocol: None,
+        keyboard_effects: None,
     },
     Descriptor {
         model_number_prefix: "RZ09-0528",
@@ -280,6 +308,8 @@ pub const SUPPORTED: &[Descriptor] = &[
         ],
         exit_perf_mode_ac: PerfMode::Performance,
         exit_perf_mode_battery: PerfMode::BatteryBalanced,
+        matrix_protocol: None,
+        keyboard_effects: None,
     },
     Descriptor {
         model_number_prefix: "RZ09-0529",
@@ -303,6 +333,8 @@ pub const SUPPORTED: &[Descriptor] = &[
         ],
         exit_perf_mode_ac: PerfMode::Performance,
         exit_perf_mode_battery: PerfMode::BatteryBalanced,
+        matrix_protocol: None,
+        keyboard_effects: None,
     },
     Descriptor {
         model_number_prefix: "RZ09-0581",
@@ -326,6 +358,8 @@ pub const SUPPORTED: &[Descriptor] = &[
         ],
         exit_perf_mode_ac: PerfMode::Performance,
         exit_perf_mode_battery: PerfMode::BatteryBalanced,
+        matrix_protocol: None,
+        keyboard_effects: None,
     },
 ];
 

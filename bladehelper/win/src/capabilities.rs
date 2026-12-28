@@ -21,6 +21,7 @@ pub struct UiCapabilities {
     pub has_battery_care_section: bool,
     pub has_keyboard_section: bool,
     pub has_kbd_backlight: bool,
+    pub has_kbd_rgb: bool,
     pub has_fn_key_row: bool,
     pub has_lighting_section: bool,
 }
@@ -49,8 +50,9 @@ impl UiCapabilities {
         let has_battery_care_section = has_feature(feature::BATTERYCARE);
 
         let has_kbd_backlight = has_feature(feature::KBDBACKLIGHT);
+        let has_kbd_rgb = has_feature(feature::KBDRGB);
         let has_fn_key_row = has_feature(feature::FNKEYROW);
-        let has_keyboard_section = has_kbd_backlight || has_fn_key_row;
+        let has_keyboard_section = has_kbd_backlight || has_fn_key_row || has_kbd_rgb;
 
         let has_lighting_section = has_feature(feature::LIDLOGO);
 
@@ -68,6 +70,7 @@ impl UiCapabilities {
             has_battery_care_section,
             has_keyboard_section,
             has_kbd_backlight,
+            has_kbd_rgb,
             has_fn_key_row,
             has_lighting_section,
         }

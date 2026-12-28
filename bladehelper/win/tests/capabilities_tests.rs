@@ -22,6 +22,8 @@ fn snapshot_from_descriptor(desc: &Descriptor) -> DeviceSnapshot {
         cpu_boost: None,
         gpu_boost: None,
         keyboard_brightness: None,
+        supported_keyboard_effects: Vec::new(),
+        keyboard_effect: None,
         fn_key_mode: None,
         logo_mode: None,
         battery_care: None,
@@ -52,6 +54,7 @@ fn test_blade14_2025_shows_all_sections_and_modes() {
     assert!(caps.has_battery_care_section);
     assert!(caps.has_keyboard_section);
     assert!(caps.has_kbd_backlight);
+    assert!(caps.has_kbd_rgb);
     assert!(caps.has_fn_key_row);
     assert!(caps.has_lighting_section);
 }
@@ -80,6 +83,7 @@ fn test_blade14_2023_hides_unsupported_sections_and_modes() {
     // Keyboard section still shown because kbd-backlight is supported
     assert!(caps.has_keyboard_section);
     assert!(caps.has_kbd_backlight);
+    assert!(!caps.has_kbd_rgb);
     assert!(caps.has_fan_section);
     assert!(caps.has_battery_care_section);
 }
@@ -131,7 +135,7 @@ fn test_no_empty_sections_for_any_supported_descriptor() {
             );
         }
         if caps.has_keyboard_section {
-            assert!(caps.has_kbd_backlight || caps.has_fn_key_row);
+            assert!(caps.has_kbd_backlight || caps.has_fn_key_row || caps.has_kbd_rgb);
         }
     }
 }

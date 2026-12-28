@@ -4,20 +4,20 @@ use librazer::types::{PerfMode, PowerSource};
 #[test]
 fn test_tray_tooltip_formats_profile_and_charger_or_battery() {
     assert_eq!(
-        format_tray_tooltip(Some(PerfMode::Performance), Some(PowerSource::UsbC)),
-        "BladeHelper — Performance (USB-C)"
+        format_tray_tooltip(Some(PerfMode::Performance), Some(PowerSource::UsbC(100))),
+        "BladeHelper — Performance (USB-C 100W)"
     );
     assert_eq!(
-        format_tray_tooltip(Some(PerfMode::Balanced), Some(PowerSource::Other(0x01))),
-        "BladeHelper — Balanced (AC)"
+        format_tray_tooltip(Some(PerfMode::Balanced), Some(PowerSource::Ac(200))),
+        "BladeHelper — Balanced (AC 200W)"
     );
     assert_eq!(
         format_tray_tooltip(Some(PerfMode::BatterySaver), Some(PowerSource::Battery)),
         "BladeHelper — Battery Saver (On Battery)"
     );
     assert_eq!(
-        format_tray_tooltip(Some(PerfMode::Custom), Some(PowerSource::Other(0x08))),
-        "BladeHelper — Custom (Charger (0x08))"
+        format_tray_tooltip(Some(PerfMode::Custom), Some(PowerSource::Other(0x10))),
+        "BladeHelper — Custom (Charger (0x10))"
     );
 }
 

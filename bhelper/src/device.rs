@@ -63,10 +63,12 @@ impl BladeDevice {
 
     pub fn detect() -> Result<Self> {
         let inner = device::Device::detect().map_err(Self::map_detect_error)?;
+        let augmented = librazer::probe::augment_descriptor_features(&inner);
+        let probed_features = (augmented.len() > inner.info.features.len()).then_some(augmented);
         Ok(Self {
             inner,
             model_override: None,
-            probed_features: None,
+            probed_features,
         })
     }
 
@@ -88,10 +90,13 @@ impl BladeDevice {
                 if let Some(desc) = descriptor::SUPPORTED.iter().find(|d| d.pid == cached_pid) {
                     if let Ok(inner) = device::Device::new(desc.clone()) {
                         debug!("Successfully connected using cached PID");
+                        let augmented = librazer::probe::augment_descriptor_features(&inner);
+                        let probed_features =
+                            (augmented.len() > inner.info.features.len()).then_some(augmented);
                         return Ok(Self {
                             inner,
                             model_override: None,
-                            probed_features: None,
+                            probed_features,
                         });
                     }
                 }
@@ -336,6 +341,21 @@ impl BladeDevice {
                     return Err(Error::FeatureNotSupported("kbd-rgb".to_string()));
                 }
                 command::set_keyboard_color(&self.inner, color)?;
+            }
+            SettingValue::KeyboardEffect(effect) => {
+                if !self.supports("kbd-rgb") {
+                    return Err(Error::FeatureNotSupported("kbd-rgb".to_string()));
+                }
+                if let Some(protocol) = self.inner.info.matrix_protocol {
+                    command::set_keyboard_effect(&self.inner, protocol, effect)?;
+                } else if command::probe_keyboard_effects(&self.inner, Some(effect)).is_none() {
+                    // Fallback to standard protocol if probing returned None
+                    command::set_keyboard_effect(
+                        &self.inner,
+                        types::MatrixProtocol::Standard,
+                        effect,
+                    )?;
+                }
             }
             SettingValue::FnKeyMode(mode) => {
                 if !self.supports("fn-key-row") {

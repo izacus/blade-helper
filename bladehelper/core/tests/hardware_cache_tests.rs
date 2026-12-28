@@ -1,4 +1,5 @@
 use bladehelper_core::{CachedHardwareProfile, HardwareCache};
+use librazer::types::{KeyboardEffectKind, MatrixProtocol};
 use std::fs;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -23,6 +24,12 @@ fn hardware_cache_roundtrip_save_and_load() {
             firmware: Some("1.4.0.0".to_string()),
             fn_key_row: Some(true),
             kbd_rgb: Some(true),
+            matrix_protocol: Some(MatrixProtocol::Standard),
+            keyboard_effects: Some(vec![
+                KeyboardEffectKind::Static,
+                KeyboardEffectKind::Breathing,
+                KeyboardEffectKind::Spectrum,
+            ]),
         },
     );
     cache.upsert(
@@ -32,6 +39,8 @@ fn hardware_cache_roundtrip_save_and_load() {
             firmware: Some("1.1.0.0".to_string()),
             fn_key_row: Some(false),
             kbd_rgb: None,
+            matrix_protocol: None,
+            keyboard_effects: None,
         },
     );
 
@@ -59,6 +68,8 @@ fn hardware_cache_get_valid_checks_pid_and_firmware() {
             firmware: Some("1.4.0.0".to_string()),
             fn_key_row: Some(true),
             kbd_rgb: Some(false),
+            matrix_protocol: None,
+            keyboard_effects: None,
         },
     );
 

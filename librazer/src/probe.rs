@@ -3,7 +3,7 @@ use crate::descriptor::SUPPORTED;
 use crate::device::Device;
 use crate::error::{RazerError, Result};
 use crate::feature;
-use crate::types::{FanZone, PerfMode};
+use crate::types::{FanZone, KeyboardEffectKind, MatrixProtocol, PerfMode};
 
 use log::debug;
 use serde::Serialize;
@@ -139,6 +139,8 @@ pub struct ProbeReport {
     pub perf_modes: Vec<PerfMode>,
     pub exit_perf_mode_ac: PerfMode,
     pub exit_perf_mode_battery: PerfMode,
+    pub matrix_protocol: Option<MatrixProtocol>,
+    pub keyboard_effects: Vec<KeyboardEffectKind>,
     pub features: Vec<&'static str>,
     pub probes: Vec<FeatureProbe>,
     pub already_supported: bool,
@@ -157,8 +159,22 @@ impl ProbeReport {
         for m in &self.perf_modes {
             modes_lines.push_str(&format!("        PerfMode::{:?},\n", m));
         }
+        let protocol_snippet = match self.matrix_protocol {
+            Some(proto) => format!("Some(MatrixProtocol::{:?})", proto),
+            None => "None".to_string(),
+        };
+        let effects_snippet = if self.keyboard_effects.is_empty() {
+            "None".to_string()
+        } else {
+            let items: Vec<String> = self
+                .keyboard_effects
+                .iter()
+                .map(|k| format!("KeyboardEffectKind::{:?}", k))
+                .collect();
+            format!("Some(&[{}])", items.join(", "))
+        };
         format!(
-            "Descriptor {{\n    model_number_prefix: \"{}\",\n    name: \"{}\",\n    pid: 0x{:04x},\n    features: &[\n{}    ],\n    fan_rpm_range: ({}, {}),\n    perf_modes: &[\n{}    ],\n    exit_perf_mode_ac: PerfMode::{:?},\n    exit_perf_mode_battery: PerfMode::{:?},\n}},",
+            "Descriptor {{\n    model_number_prefix: \"{}\",\n    name: \"{}\",\n    pid: 0x{:04x},\n    features: &[\n{}    ],\n    fan_rpm_range: ({}, {}),\n    perf_modes: &[\n{}    ],\n    exit_perf_mode_ac: PerfMode::{:?},\n    exit_perf_mode_battery: PerfMode::{:?},\n    matrix_protocol: {},\n    keyboard_effects: {},\n}},",
             suggested_model_prefix(&self.model),
             self.device_name.replace('"', "\\\""),
             self.pid,
@@ -168,6 +184,8 @@ impl ProbeReport {
             modes_lines,
             self.exit_perf_mode_ac,
             self.exit_perf_mode_battery,
+            protocol_snippet,
+            effects_snippet,
         )
     }
 }
@@ -242,9 +260,9 @@ pub fn probe_device() -> Result<ProbeReport> {
                         Err(_) => (device.info.fan_rpm_range, false),
                     };
 
-                let power_source = command::get_power_source(&device)
+                let power_source = command::get_charger_info(&device)
                     .ok()
-                    .map(|p| p.to_string());
+                    .map(|c| c.to_string());
 
                 let device_mode = command::get_lights_always_on(&device)
                     .ok()
@@ -349,14 +367,29 @@ pub fn probe_device() -> Result<ProbeReport> {
                     }),
                 }
 
-                // kbd-rgb (via native HID LampArray UP:0059 presence)
-                if has_hid_lamparray(&hid_interfaces) {
+                // kbd-rgb (via native HID LampArray UP:0059 presence + flicker-free effect probe)
+                let (matrix_protocol, keyboard_effects) = if has_hid_lamparray(&hid_interfaces) {
                     features.push(feature::KBDRGB);
-                    probes.push(FeatureProbe {
-                        feature: feature::KBDRGB,
-                        supported: true,
-                        detail: "HID LampArray interface (UP:0059) detected".to_string(),
-                    });
+                    if let Some((proto, effects)) = command::probe_keyboard_effects(&device, None) {
+                        let names: Vec<&str> = effects.iter().map(|k| k.display_name()).collect();
+                        probes.push(FeatureProbe {
+                            feature: feature::KBDRGB,
+                            supported: true,
+                            detail: format!(
+                                "HID LampArray (UP:0059), {:?} protocol: {}",
+                                proto,
+                                names.join(", ")
+                            ),
+                        });
+                        (Some(proto), effects)
+                    } else {
+                        probes.push(FeatureProbe {
+                            feature: feature::KBDRGB,
+                            supported: true,
+                            detail: "HID LampArray interface (UP:0059) detected".to_string(),
+                        });
+                        (None, Vec::new())
+                    }
                 } else {
                     probes.push(FeatureProbe {
                         feature: feature::KBDRGB,
@@ -364,7 +397,8 @@ pub fn probe_device() -> Result<ProbeReport> {
                         detail: "no HID LampArray interface (0x030b/0x030a is write-only)"
                             .to_string(),
                     });
-                }
+                    (None, Vec::new())
+                };
 
                 // lid-logo
                 match command::get_logo_mode(&device) {
@@ -444,6 +478,8 @@ pub fn probe_device() -> Result<ProbeReport> {
                     perf_modes,
                     exit_perf_mode_ac,
                     exit_perf_mode_battery,
+                    matrix_protocol,
+                    keyboard_effects,
                     features,
                     probes,
                     already_supported,
@@ -491,6 +527,8 @@ mod tests {
             ],
             exit_perf_mode_ac: PerfMode::Performance,
             exit_perf_mode_battery: PerfMode::BatteryBalanced,
+            matrix_protocol: Some(MatrixProtocol::Standard),
+            keyboard_effects: vec![KeyboardEffectKind::Static, KeyboardEffectKind::Breathing],
             features: vec![feature::BATTERYCARE, feature::FAN, feature::PERF],
             probes: vec![],
             already_supported: false,
@@ -507,6 +545,10 @@ mod tests {
         assert!(snippet.contains("PerfMode::BatteryBalanced,"));
         assert!(snippet.contains("exit_perf_mode_ac: PerfMode::Performance,"));
         assert!(snippet.contains("exit_perf_mode_battery: PerfMode::BatteryBalanced,"));
+        assert!(snippet.contains("matrix_protocol: Some(MatrixProtocol::Standard),"));
+        assert!(snippet.contains(
+            "keyboard_effects: Some(&[KeyboardEffectKind::Static, KeyboardEffectKind::Breathing]),"
+        ));
 
         assert_eq!(suggested_model_prefix("RZ09-05306"), "RZ09-0530");
         assert_eq!(suggested_model_prefix("RZ09-0482"), "RZ09-0482");

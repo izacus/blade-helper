@@ -2,11 +2,15 @@ use bladehelper_core::{CachedHardwareProfile, DaemonConfig, HardwareCache};
 use bladehelper_daemon::controller::{
     effective_lid_logo_mode, keyboard_action_for_resume, keyboard_action_for_transition,
     lid_logo_action_for_resume, lid_logo_action_for_transition, needs_normal_device_mode_reset,
-    resolve_cached_features, should_defer_lid_logo_change, target_mode_for_resume,
-    target_mode_for_transition, DeviceController, KeyboardLightingAction,
+    resolve_cached_features, resolve_cached_keyboard_effects, resolve_keyboard_effect,
+    should_defer_lid_logo_change, target_mode_for_resume, target_mode_for_transition,
+    DeviceController, KeyboardLightingAction,
 };
 use librazer::feature;
-use librazer::types::{LightsAlwaysOn, LogoMode, PerfMode, PowerSource, Rgb};
+use librazer::types::{
+    KeyboardEffect, KeyboardEffectKind, LightsAlwaysOn, LogoMode, MatrixProtocol, PerfMode,
+    PowerSource, Rgb,
+};
 
 #[test]
 fn test_target_mode_for_transition() {
@@ -32,17 +36,17 @@ fn test_target_mode_for_transition() {
     );
     // Battery -> USB-C -> Performance
     assert_eq!(
-        target_mode_for_transition(Some(PowerSource::Battery), PowerSource::UsbC, &cfg),
+        target_mode_for_transition(Some(PowerSource::Battery), PowerSource::UsbC(100), &cfg),
         Some(PerfMode::Performance)
     );
     // USB-C -> Other AC adapter -> still AC, no switch
     assert_eq!(
-        target_mode_for_transition(Some(PowerSource::UsbC), PowerSource::Other(0x01), &cfg),
+        target_mode_for_transition(Some(PowerSource::UsbC(100)), PowerSource::Ac(200), &cfg),
         None
     );
     // AC -> Battery -> BatterySaver
     assert_eq!(
-        target_mode_for_transition(Some(PowerSource::UsbC), PowerSource::Battery, &cfg),
+        target_mode_for_transition(Some(PowerSource::UsbC(100)), PowerSource::Battery, &cfg),
         Some(PerfMode::BatterySaver)
     );
 
@@ -52,7 +56,7 @@ fn test_target_mode_for_transition() {
         ..cfg
     };
     assert_eq!(
-        target_mode_for_transition(Some(PowerSource::UsbC), PowerSource::Battery, &disabled),
+        target_mode_for_transition(Some(PowerSource::UsbC(100)), PowerSource::Battery, &disabled),
         None
     );
 }
@@ -67,7 +71,7 @@ fn test_lid_logo_action_for_transition() {
 
     // AC -> Battery while Static: saves Static and sets Off
     let action = lid_logo_action_for_transition(
-        Some(PowerSource::UsbC),
+        Some(PowerSource::UsbC(100)),
         PowerSource::Battery,
         Some(LogoMode::Static),
         &cfg,
@@ -91,7 +95,7 @@ fn test_lid_logo_action_for_transition() {
     // Battery -> AC: restores Static and clears saved mode
     let restore = lid_logo_action_for_transition(
         Some(PowerSource::Battery),
-        PowerSource::UsbC,
+        PowerSource::UsbC(100),
         Some(LogoMode::Off),
         &cfg,
     )
@@ -102,7 +106,7 @@ fn test_lid_logo_action_for_transition() {
     // AC -> Battery when already Off: saves Off, no redundant EC write
     cfg.saved_lid_logo_mode = None;
     let already_off = lid_logo_action_for_transition(
-        Some(PowerSource::UsbC),
+        Some(PowerSource::UsbC(100)),
         PowerSource::Battery,
         Some(LogoMode::Off),
         &cfg,
@@ -115,7 +119,7 @@ fn test_lid_logo_action_for_transition() {
     cfg.disable_lid_logo_on_battery = false;
     assert_eq!(
         lid_logo_action_for_transition(
-            Some(PowerSource::UsbC),
+            Some(PowerSource::UsbC(100)),
             PowerSource::Battery,
             Some(LogoMode::Breathing),
             &cfg,
@@ -134,7 +138,7 @@ fn test_target_mode_for_resume() {
     };
 
     assert_eq!(
-        target_mode_for_resume(PowerSource::UsbC, &cfg),
+        target_mode_for_resume(PowerSource::UsbC(100), &cfg),
         Some(PerfMode::Performance)
     );
     assert_eq!(
@@ -146,7 +150,7 @@ fn test_target_mode_for_resume() {
         auto_switch_power_profile: false,
         ..cfg
     };
-    assert_eq!(target_mode_for_resume(PowerSource::UsbC, &disabled), None);
+    assert_eq!(target_mode_for_resume(PowerSource::UsbC(100), &disabled), None);
 }
 
 #[test]
@@ -166,7 +170,7 @@ fn test_lid_logo_action_for_resume() {
 
     // Resumed on AC (plugged in while hibernated) -> restore Breathing and clear saved mode
     let on_ac =
-        lid_logo_action_for_resume(PowerSource::UsbC, Some(LogoMode::Off), &cfg_battery).unwrap();
+        lid_logo_action_for_resume(PowerSource::UsbC(100), Some(LogoMode::Off), &cfg_battery).unwrap();
     assert_eq!(on_ac.set_mode, Some(LogoMode::Breathing));
     assert_eq!(on_ac.next_saved_mode, None);
 
@@ -177,7 +181,7 @@ fn test_lid_logo_action_for_resume() {
         ..DaemonConfig::default()
     };
     assert_eq!(
-        lid_logo_action_for_resume(PowerSource::UsbC, Some(LogoMode::Static), &cfg_clean),
+        lid_logo_action_for_resume(PowerSource::UsbC(100), Some(LogoMode::Static), &cfg_clean),
         None
     );
 }
@@ -211,10 +215,10 @@ fn test_effective_lid_logo_mode_and_deferred_change_on_battery() {
     ));
     // Plugged in -> reports live EC state and applies changes immediately
     assert_eq!(
-        effective_lid_logo_mode(Some(LogoMode::Breathing), Some(PowerSource::UsbC), &cfg),
+        effective_lid_logo_mode(Some(LogoMode::Breathing), Some(PowerSource::UsbC(100)), &cfg),
         Some(LogoMode::Breathing)
     );
-    assert!(!should_defer_lid_logo_change(Some(PowerSource::UsbC), &cfg));
+    assert!(!should_defer_lid_logo_change(Some(PowerSource::UsbC(100)), &cfg));
 
     // When disable_lid_logo_on_battery is unchecked, never defer even on battery
     let disabled_cfg = DaemonConfig {
@@ -290,14 +294,17 @@ fn test_controller_suspend_goes_inert_and_respects_user_pause_on_resume() {
 fn test_keyboard_lighting_action_noop_when_unset() {
     let cfg = DaemonConfig::default();
     assert_eq!(
-        keyboard_action_for_transition(None, PowerSource::UsbC, &cfg),
+        keyboard_action_for_transition(None, PowerSource::UsbC(100), None, &cfg),
         None
     );
     assert_eq!(
-        keyboard_action_for_transition(Some(PowerSource::UsbC), PowerSource::Battery, &cfg),
+        keyboard_action_for_transition(Some(PowerSource::UsbC(100)), PowerSource::Battery, None, &cfg),
         None
     );
-    assert_eq!(keyboard_action_for_resume(PowerSource::Battery, &cfg), None);
+    assert_eq!(
+        keyboard_action_for_resume(PowerSource::Battery, None, &cfg),
+        None
+    );
 }
 
 #[test]
@@ -312,33 +319,44 @@ fn test_keyboard_lighting_action_for_ac_and_battery_transitions() {
 
     // Initial detection / AC transition applies AC color & brightness
     assert_eq!(
-        keyboard_action_for_transition(None, PowerSource::UsbC, &cfg),
+        keyboard_action_for_transition(None, PowerSource::UsbC(100), None, &cfg),
         Some(KeyboardLightingAction {
-            set_color: Some(Rgb::new(0x44, 0xd6, 0x2c)),
+            set_effect: Some(KeyboardEffect::Static {
+                color: Rgb::new(0x44, 0xd6, 0x2c)
+            }),
             set_brightness: Some(220),
         })
     );
 
     // Same power state (AC -> AC) is a no-op
     assert_eq!(
-        keyboard_action_for_transition(Some(PowerSource::UsbC), PowerSource::Other(0x01), &cfg),
+        keyboard_action_for_transition(
+            Some(PowerSource::UsbC(100)),
+            PowerSource::Ac(200),
+            None,
+            &cfg
+        ),
         None
     );
 
     // AC -> Battery applies battery color & brightness
     assert_eq!(
-        keyboard_action_for_transition(Some(PowerSource::UsbC), PowerSource::Battery, &cfg),
+        keyboard_action_for_transition(Some(PowerSource::UsbC(100)), PowerSource::Battery, None, &cfg),
         Some(KeyboardLightingAction {
-            set_color: Some(Rgb::new(0xff, 0x88, 0x00)),
+            set_effect: Some(KeyboardEffect::Static {
+                color: Rgb::new(0xff, 0x88, 0x00)
+            }),
             set_brightness: Some(50),
         })
     );
 
     // Resume on battery reconciles battery color & brightness
     assert_eq!(
-        keyboard_action_for_resume(PowerSource::Battery, &cfg),
+        keyboard_action_for_resume(PowerSource::Battery, None, &cfg),
         Some(KeyboardLightingAction {
-            set_color: Some(Rgb::new(0xff, 0x88, 0x00)),
+            set_effect: Some(KeyboardEffect::Static {
+                color: Rgb::new(0xff, 0x88, 0x00)
+            }),
             set_brightness: Some(50),
         })
     );
@@ -350,12 +368,122 @@ fn test_keyboard_lighting_action_for_ac_and_battery_transitions() {
         ..DaemonConfig::default()
     };
     assert_eq!(
-        keyboard_action_for_resume(PowerSource::UsbC, &bad_hex_cfg),
+        keyboard_action_for_resume(PowerSource::UsbC(100), None, &bad_hex_cfg),
         Some(KeyboardLightingAction {
-            set_color: None,
+            set_effect: None,
             set_brightness: Some(128),
         })
     );
+}
+
+#[test]
+fn test_keyboard_effect_precedence() {
+    let mut cfg = DaemonConfig {
+        ac_keyboard_color: Some("#112233".to_string()),
+        keyboard_effect: Some(KeyboardEffect::Breathing {
+            color: Rgb::new(0x44, 0xd6, 0x2c),
+            color2: None,
+        }),
+        ac_keyboard_effect: Some(KeyboardEffect::Spectrum),
+        ..DaemonConfig::default()
+    };
+    cfg.mode_keyboard_effects.insert(
+        PerfMode::Performance,
+        KeyboardEffect::Static {
+            color: Rgb::new(0xff, 0x00, 0x00),
+        },
+    );
+
+    // 1. Per-mode override wins
+    assert_eq!(
+        resolve_keyboard_effect(PowerSource::UsbC(100), Some(PerfMode::Performance), &cfg),
+        Some(KeyboardEffect::Static {
+            color: Rgb::new(0xff, 0x00, 0x00)
+        })
+    );
+    // 2. AC power-source override wins over global keyboard_effect
+    assert_eq!(
+        resolve_keyboard_effect(PowerSource::UsbC(100), Some(PerfMode::Balanced), &cfg),
+        Some(KeyboardEffect::Spectrum)
+    );
+    // 3. Global keyboard_effect wins on battery when battery_keyboard_effect is unset
+    assert_eq!(
+        resolve_keyboard_effect(PowerSource::Battery, Some(PerfMode::BatterySaver), &cfg),
+        cfg.keyboard_effect
+    );
+}
+
+#[test]
+fn test_resolve_cached_keyboard_effects_respects_allow_probe_and_caches() {
+    let mut cache = HardwareCache::default();
+    let mut probes = 0;
+
+    // When Dynamic Lighting is enabled (allow_probe = false), zero probes occur
+    let (proto, effects, updated) = resolve_cached_keyboard_effects(
+        "RZ09-0530",
+        0x02c5,
+        Some("1.4.0.0"),
+        None,
+        None,
+        false,
+        &mut cache,
+        || {
+            probes += 1;
+            Some((MatrixProtocol::Standard, vec![KeyboardEffectKind::Static]))
+        },
+    );
+    assert_eq!(proto, None);
+    assert_eq!(effects, None);
+    assert!(!updated);
+    assert_eq!(probes, 0);
+
+    // Once Dynamic Lighting is disabled (allow_probe = true), probes once and caches
+    let (proto2, effects2, updated2) = resolve_cached_keyboard_effects(
+        "RZ09-0530",
+        0x02c5,
+        Some("1.4.0.0"),
+        None,
+        None,
+        true,
+        &mut cache,
+        || {
+            probes += 1;
+            Some((
+                MatrixProtocol::Standard,
+                vec![
+                    KeyboardEffectKind::Static,
+                    KeyboardEffectKind::Breathing,
+                    KeyboardEffectKind::Spectrum,
+                ],
+            ))
+        },
+    );
+    assert_eq!(proto2, Some(MatrixProtocol::Standard));
+    assert_eq!(
+        effects2,
+        Some(vec![
+            KeyboardEffectKind::Static,
+            KeyboardEffectKind::Breathing,
+            KeyboardEffectKind::Spectrum,
+        ])
+    );
+    assert!(updated2);
+    assert_eq!(probes, 1);
+
+    // Subsequent call serves from cache even when allow_probe is false
+    let (proto3, effects3, updated3) = resolve_cached_keyboard_effects(
+        "RZ09-0530",
+        0x02c5,
+        Some("1.4.0.0"),
+        None,
+        None,
+        false,
+        &mut cache,
+        || panic!("should serve keyboard effects from cache"),
+    );
+    assert_eq!(proto3, proto2);
+    assert_eq!(effects3, effects2);
+    assert!(!updated3);
 }
 
 #[test]
@@ -462,6 +590,8 @@ fn test_resolve_cached_features_descriptor_wins_and_partial_cache_fills_missing(
             firmware: Some("1.4.0.0".to_string()),
             fn_key_row: Some(true),
             kbd_rgb: None,
+            matrix_protocol: None,
+            keyboard_effects: None,
         },
     );
     let mut rgb_probes = 0;

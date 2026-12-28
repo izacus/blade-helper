@@ -1,7 +1,7 @@
 use crate::config::DaemonConfig;
 use librazer::types::{
-    BatteryChargeLimit, CpuBoost, FanMode, FnKeyMode, GpuBoost, LogoMode, MaxFanSpeedMode,
-    OneTimeCharge, PerfMode, PowerSource, Rgb,
+    BatteryChargeLimit, CpuBoost, FanMode, FnKeyMode, GpuBoost, KeyboardEffect,
+    KeyboardEffectKind, LogoMode, MaxFanSpeedMode, OneTimeCharge, PerfMode, PowerSource, Rgb,
 };
 use serde::{Deserialize, Serialize};
 
@@ -25,6 +25,10 @@ pub struct DeviceSnapshot {
     pub cpu_boost: Option<CpuBoost>,
     pub gpu_boost: Option<GpuBoost>,
     pub keyboard_brightness: Option<u8>,
+    #[serde(default)]
+    pub supported_keyboard_effects: Vec<KeyboardEffectKind>,
+    #[serde(default)]
+    pub keyboard_effect: Option<KeyboardEffect>,
     pub fn_key_mode: Option<FnKeyMode>,
     pub logo_mode: Option<LogoMode>,
     pub battery_care: Option<BatteryChargeLimit>,
@@ -59,6 +63,10 @@ pub enum Request {
     SetKeyboardBrightness { brightness: u8 },
     /// Set solid RGB color across the keyboard.
     SetKeyboardColor { color: Rgb },
+    /// Set hardware keyboard lighting effect and persist it in daemon config.
+    SetKeyboardEffect { effect: KeyboardEffect },
+    /// Probe supported hardware keyboard lighting effects once and cache in hardware_cache.toml.
+    ProbeKeyboardEffects,
     /// Set function/multimedia primary key row mode.
     SetFnKeyMode { mode: FnKeyMode },
     /// Set lid logo mode.

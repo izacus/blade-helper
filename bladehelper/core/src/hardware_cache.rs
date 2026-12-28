@@ -1,4 +1,5 @@
-use crate::config::{reject_reparse_point, restrict_path_permissions, DaemonConfig};
+use crate::config::{reject_reparse_point, save_toml_restricted, DaemonConfig};
+use librazer::types::{KeyboardEffectKind, MatrixProtocol};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fs;
@@ -23,6 +24,12 @@ pub struct CachedHardwareProfile {
     /// Probed support for `kbd-rgb` (HID LampArray `UP:0x0059`). `None` means not yet probed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kbd_rgb: Option<bool>,
+    /// Probed matrix lighting protocol (`Standard`, `Extended`, or `CustomFrame`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub matrix_protocol: Option<MatrixProtocol>,
+    /// Probed supported hardware keyboard lighting effects.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub keyboard_effects: Option<Vec<KeyboardEffectKind>>,
 }
 
 /// Persistent machine-wide cache of runtime-probed hardware capabilities, keyed by model prefix.
@@ -62,7 +69,17 @@ impl HardwareCache {
             return Self::default();
         }
         match fs::read_to_string(path) {
-            Ok(contents) => toml::from_str(&contents).unwrap_or_default(),
+            Ok(contents) => match toml::from_str(&contents) {
+                Ok(cache) => cache,
+                Err(e) => {
+                    log::warn!(
+                        "Failed to parse hardware cache {} (re-probing on demand): {}",
+                        path.display(),
+                        e
+                    );
+                    Self::default()
+                }
+            },
             Err(_) => Self::default(),
         }
     }
@@ -77,27 +94,7 @@ impl HardwareCache {
     /// Saves the hardware cache atomically to `path`, rejecting reparse points/symlinks and
     /// restricting permissions to match `daemon.toml`.
     pub fn save_to(&self, path: &Path) -> std::io::Result<()> {
-        if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent)?;
-            reject_reparse_point(parent)?;
-            restrict_path_permissions(parent)?;
-        }
-        if path.exists() {
-            reject_reparse_point(path)?;
-        }
-        let body = toml::to_string_pretty(self)
-            .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
-        let tmp_path = path.with_extension("toml.tmp");
-        if tmp_path.exists() {
-            reject_reparse_point(&tmp_path)?;
-        }
-        fs::write(&tmp_path, body)?;
-        if let Err(e) = restrict_path_permissions(&tmp_path) {
-            let _ = fs::remove_file(&tmp_path);
-            return Err(e);
-        }
-        fs::rename(&tmp_path, path)?;
-        Ok(())
+        save_toml_restricted(self, path)
     }
 
     /// Saves the hardware cache to the default OS path.

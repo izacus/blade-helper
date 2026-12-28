@@ -19,8 +19,8 @@ fn perf_mode_name(mode: PerfMode) -> &'static str {
 fn power_source_label(source: PowerSource) -> String {
     match source {
         PowerSource::Battery => "On Battery".to_string(),
-        PowerSource::UsbC => "USB-C".to_string(),
-        PowerSource::Other(0x01) => "AC".to_string(),
+        PowerSource::UsbC(watts) => format!("USB-C {}W", watts),
+        PowerSource::Ac(watts) => format!("AC {}W", watts),
         PowerSource::Other(code) => format!("Charger (0x{:02x})", code),
     }
 }

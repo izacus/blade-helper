@@ -1,5 +1,6 @@
 use bladehelper_core::DaemonConfig;
-use librazer::types::{LogoMode, PerfMode};
+use librazer::types::{KeyboardEffect, LogoMode, PerfMode, Rgb};
+use std::collections::BTreeMap;
 
 #[test]
 fn test_daemon_config_toml_roundtrip() {
@@ -14,6 +15,12 @@ fn test_daemon_config_toml_roundtrip() {
         battery_keyboard_color: Some("#ff8800".to_string()),
         ac_keyboard_brightness: Some(200),
         battery_keyboard_brightness: Some(64),
+        keyboard_effect: Some(KeyboardEffect::Static {
+            color: Rgb::RAZER_GREEN,
+        }),
+        ac_keyboard_effect: Some(KeyboardEffect::Spectrum),
+        battery_keyboard_effect: None,
+        mode_keyboard_effects: BTreeMap::new(),
     };
     let toml_str = toml::to_string_pretty(&cfg).unwrap();
     let parsed: DaemonConfig = toml::from_str(&toml_str).unwrap();
