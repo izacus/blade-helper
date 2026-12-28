@@ -265,6 +265,11 @@ mod slint_drag_tests {
                 let log = picker_clicks.clone();
                 ui.on_kbd_color_picker_clicked(move |slot| log.borrow_mut().push(slot));
             }
+            let dl_link_clicks = Rc::new(Cell::new(0u32));
+            {
+                let count = dl_link_clicks.clone();
+                ui.on_open_dynamic_lighting(move || count.set(count.get() + 1));
+            }
 
             // Card layout with only keyboard header + Color row:
             // Window width=436 -> card x=12..424, padding=10 -> row x=22..414 (392px).
@@ -274,10 +279,13 @@ mod slint_drag_tests {
             //   - Single color: spans x=253..414 (center ~333)
             //   - Dual color: Color 1 x=253..331 (center ~292), Color 2 x=336..414 (center ~375)
             // Vertical: top padding 12 + header ~30 + spacing 9 + card padding 10 + section header 18 + spacing 7 + half of 28 = ~100px.
+            // Dynamic Lighting link (when visible): below Color row (y=86..114) + spacing 7 -> y=121..145 (center ~133), left-aligned at x=22..
             let color1_pos = LogicalPosition::new(292.0, 100.0);
             let color2_pos = LogicalPosition::new(375.0, 100.0);
+            let dl_link_pos = LogicalPosition::new(80.0, 133.0);
 
-            // 1. Dynamic Lighting enabled -> color picker button must be disabled and ignore clicks
+            // 1. Dynamic Lighting enabled -> color picker button must be disabled and ignore clicks,
+            //    while the Windows Dynamic Lighting link is visible and clickable
             ui.set_dynamic_lighting_enabled(true);
             ui.set_kbd_effect_uses_color2(false);
             ui.window()
@@ -294,9 +302,41 @@ mod slint_drag_tests {
                 picker_clicks.borrow().is_empty(),
                 "color picker must stay disabled while Windows Dynamic Lighting is enabled"
             );
+            ui.window().dispatch_event(WindowEvent::PointerMoved {
+                position: dl_link_pos,
+            });
+            ui.window().dispatch_event(WindowEvent::PointerPressed {
+                position: dl_link_pos,
+                button: PointerEventButton::Left,
+            });
+            ui.window().dispatch_event(WindowEvent::PointerReleased {
+                position: dl_link_pos,
+                button: PointerEventButton::Left,
+            });
+            assert_eq!(
+                dl_link_clicks.get(),
+                1,
+                "Windows Dynamic Lighting link must be visible and clickable when enabled"
+            );
 
-            // 2. Dynamic Lighting disabled -> single color button spans the full right 50% area
+            // 2. Dynamic Lighting disabled -> link is hidden, and single color button spans the full right 50% area
             ui.set_dynamic_lighting_enabled(false);
+            ui.window().dispatch_event(WindowEvent::PointerMoved {
+                position: dl_link_pos,
+            });
+            ui.window().dispatch_event(WindowEvent::PointerPressed {
+                position: dl_link_pos,
+                button: PointerEventButton::Left,
+            });
+            ui.window().dispatch_event(WindowEvent::PointerReleased {
+                position: dl_link_pos,
+                button: PointerEventButton::Left,
+            });
+            assert_eq!(
+                dl_link_clicks.get(),
+                1,
+                "Windows Dynamic Lighting link must be hidden when Dynamic Lighting is disabled"
+            );
             ui.window()
                 .dispatch_event(WindowEvent::PointerMoved { position: color1_pos });
             ui.window().dispatch_event(WindowEvent::PointerPressed {

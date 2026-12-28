@@ -1067,7 +1067,7 @@ export component MainWindow inherits Window {
                             }
                         }
 
-                        if root.has-kbd-rgb: HorizontalLayout {
+                        if root.has-kbd-rgb && root.dynamic-lighting-enabled: HorizontalLayout {
                             alignment: start;
 
                             Rectangle {
@@ -1075,9 +1075,7 @@ export component MainWindow inherits Window {
                                 border-radius: 4px;
                                 forward-focus: dl-fs;
                                 accessible-role: button;
-                                accessible-label: root.dynamic-lighting-enabled
-                                    ? "Controlled by Windows Dynamic Lighting — open Windows Dynamic Lighting settings"
-                                    : "Open Windows Dynamic Lighting settings";
+                                accessible-label: "Controlled by Windows Dynamic Lighting — open Windows Dynamic Lighting settings";
                                 accessible-action-default => { root.open-dynamic-lighting(); }
                                 background: dl-touch.pressed ? Theme.tile-pressed
                                     : dl-touch.has-hover ? Theme.tile-hover
@@ -1108,9 +1106,7 @@ export component MainWindow inherits Window {
                                     padding-right: 4px;
                                     Text {
                                         accessible-role: none;
-                                        text: root.dynamic-lighting-enabled
-                                            ? "Controlled by Windows Dynamic Lighting ↗"
-                                            : "Windows Dynamic Lighting ↗";
+                                        text: "Controlled by Windows Dynamic Lighting ↗";
                                         font-size: 11.5px;
                                         color: Theme.accent;
                                         vertical-alignment: center;
