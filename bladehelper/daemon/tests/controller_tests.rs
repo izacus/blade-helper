@@ -683,3 +683,36 @@ fn test_resolve_cached_features_descriptor_wins_and_partial_cache_fills_missing(
     assert_eq!(saved.fn_key_row, Some(true));
     assert_eq!(saved.kbd_rgb, Some(true));
 }
+
+#[test]
+fn test_display_resume_reapplies_keyboard_effect_even_without_perf_drift() {
+    let blue = KeyboardEffect::Static {
+        color: Rgb::new(0x00, 0xce, 0xce),
+    };
+    let cfg = DaemonConfig {
+        auto_switch_power_profile: true,
+        battery_perf_mode: PerfMode::BatteryBalanced,
+        keyboard_effect: Some(blue),
+        ..DaemonConfig::default()
+    };
+
+    // On Battery Modern Standby wake where EC perf mode did NOT drift, keyboard reconciliation
+    // still produces the configured effect so it is written directly to the EC.
+    assert_eq!(
+        target_mode_for_drift(PowerSource::Battery, Some(PerfMode::BatteryBalanced), &cfg),
+        None
+    );
+    assert_eq!(
+        keyboard_action_for_resume(PowerSource::Battery, Some(PerfMode::BatteryBalanced), &cfg),
+        Some(KeyboardLightingAction {
+            set_effect: Some(blue),
+            set_brightness: None,
+        })
+    );
+
+    // While inert (suspended), handle_display_resume remains a clean no-op.
+    let mut ctrl = DeviceController::new_unconnected(cfg);
+    ctrl.handle_system_suspend();
+    ctrl.handle_display_resume();
+    assert!(ctrl.is_suspended());
+}
