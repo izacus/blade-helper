@@ -1,4 +1,4 @@
 User-agent: *
 Allow: /
 
-Sitemap: https://izacus.github.io/blade-helper/sitemap.xml
+Sitemap: https://bladehelper.com/sitemap.xml
