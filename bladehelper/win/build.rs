@@ -27,7 +27,7 @@ fn main() {
             res.set("InternalName", "bladehelper");
             res.set(
                 "Comments",
-                "Open-source Razer Blade laptop control panel (https://github.com/izacus/blade-helper)",
+                "Open-source Razer Blade laptop control panel (https://bladehelper.com)",
             );
             res.set_manifest(&format!(
                 r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>

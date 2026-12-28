@@ -29,6 +29,9 @@
 
     <Icon Id="BladeHelperIcon" SourceFile="$(var.AssetsDir)\bladehelper.ico" />
     <Property Id="ARPPRODUCTICON" Value="BladeHelperIcon" />
+    <Property Id="ARPURLINFOABOUT" Value="https://bladehelper.com" />
+    <Property Id="ARPURLUPDATEINFO" Value="https://bladehelper.com" />
+    <Property Id="ARPHELPLINK" Value="https://github.com/izacus/blade-helper/issues" />
 
     <StandardDirectory Id="ProgramFiles64Folder">
       <Directory Id="INSTALLFOLDER" Name="BladeHelper">

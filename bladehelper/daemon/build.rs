@@ -23,7 +23,7 @@ fn main() {
             res.set("InternalName", "bladehelper-daemon");
             res.set(
                 "Comments",
-                "Open-source Razer Blade laptop power & hardware service (https://github.com/izacus/blade-helper)",
+                "Open-source Razer Blade laptop power & hardware service (https://bladehelper.com)",
             );
             res.set_manifest(&format!(
                 r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
