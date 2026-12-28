@@ -160,6 +160,7 @@ pub(crate) fn run_daemon_loop(shutdown: Arc<AtomicBool>) {
                 PowerEventKind::PowerSourceChanged => ctrl.poll_power_source(),
                 PowerEventKind::SystemSuspended => ctrl.handle_system_suspend(),
                 PowerEventKind::SystemResumed => ctrl.handle_system_resume(),
+                PowerEventKind::DisplayResumed => ctrl.handle_display_resume(),
             }
         }
     });

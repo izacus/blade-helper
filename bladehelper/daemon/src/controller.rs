@@ -112,6 +112,25 @@ pub fn target_mode_for_transition(
     }
 }
 
+/// Determines whether the EC's live performance mode has drifted away from the configured
+/// mode for `current` power source (e.g. after a Modern Standby `506`/`507` lid-open cycle or
+/// a brief USB-C unplug/replug / PD renegotiation that caused EC firmware to reset to its
+/// default `Performance` mode). Returns `Some(target_mode)` only when `auto_switch_power_profile`
+/// is enabled and the EC is not already in `target_mode` (preserving Manual fan RPM when no
+/// drift occurred).
+pub fn target_mode_for_drift(
+    current: PowerSource,
+    live_perf_mode: Option<PerfMode>,
+    config: &DaemonConfig,
+) -> Option<PerfMode> {
+    let expected = target_mode_for_resume(current, config)?;
+    if live_perf_mode == Some(expected) {
+        None
+    } else {
+        Some(expected)
+    }
+}
+
 /// Returns the performance mode to restore after waking from sleep/hibernate, regardless
 /// of whether the power source changed while suspended (since EC state may reset across sleep).
 pub fn target_mode_for_resume(current: PowerSource, config: &DaemonConfig) -> Option<PerfMode> {
@@ -656,13 +675,28 @@ impl DeviceController {
         };
 
         let mut applied_perf_mode: Option<PerfMode> = None;
-        if let Some(target_mode) =
-            target_mode_for_transition(self.last_power_source, current, &self.config)
-        {
-            info!(
-                "Power source changed ({:?} -> {:?}), auto-switching perf mode to {:?}",
-                self.last_power_source, current, target_mode
-            );
+        let transition_target =
+            target_mode_for_transition(self.last_power_source, current, &self.config);
+        let live_perf = if transition_target.is_none() {
+            command::get_perf_mode(dev).ok().map(|(p, _)| p)
+        } else {
+            None
+        };
+        let target_mode = transition_target
+            .or_else(|| target_mode_for_drift(current, live_perf, &self.config));
+
+        if let Some(target_mode) = target_mode {
+            if transition_target.is_some() {
+                info!(
+                    "Power source changed ({:?} -> {:?}), auto-switching perf mode to {:?}",
+                    self.last_power_source, current, target_mode
+                );
+            } else {
+                info!(
+                    "Power source event ({:?}) detected EC perf mode drift ({:?} != {:?}); restoring {:?}",
+                    current, live_perf, target_mode, target_mode
+                );
+            }
             if let Err(e) = command::set_perf_mode(dev, target_mode) {
                 warn!(
                     "Failed to auto-switch perf mode to {:?}: {}",
@@ -679,7 +713,9 @@ impl DeviceController {
                 applied_perf_mode = Some(target_mode);
             }
         }
-        let active_perf = applied_perf_mode.or_else(|| command::get_perf_mode(dev).ok().map(|(p, _)| p));
+        let active_perf = applied_perf_mode
+            .or(live_perf)
+            .or_else(|| command::get_perf_mode(dev).ok().map(|(p, _)| p));
 
         if self.supports(dev, "lid-logo") {
             let current_logo = command::get_logo_mode(dev).ok();
@@ -922,6 +958,105 @@ impl DeviceController {
         // Drop potentially stale USB HID handle across sleep/hibernate
         self.drop_device();
         self.reconcile_state("resume");
+    }
+
+    /// Reconciles EC state after a console display `Off` → `On` transition (e.g. exiting an
+    /// AC Modern Standby `506`/`507` or lid-open cycle where Windows did not emit
+    /// `PBT_APMRESUMEAUTOMATIC`). Non-destructive: only writes `set_perf_mode` if the EC
+    /// actually drifted away from the configured profile (preserving Manual fan RPM when no
+    /// EC hardware reset occurred).
+    pub fn handle_display_resume(&mut self) {
+        if self.is_inert() {
+            debug!(
+                "Ignoring display resume while daemon is inert (paused={}, suspended={})",
+                self.paused, self.suspended
+            );
+            return;
+        }
+        if !self.try_connect() {
+            debug!("Skipping display resume reconciliation: no Razer device connected");
+            return;
+        }
+        let dev = match self.device.as_ref() {
+            Some(d) => d,
+            None => return,
+        };
+        Self::ensure_normal_mode(dev, "display resume");
+        let current = match command::get_power_source(dev) {
+            Ok(p) => p,
+            Err(e) => {
+                warn!("Failed to read power source during display resume: {}", e);
+                self.drop_device();
+                return;
+            }
+        };
+
+        let live_perf = command::get_perf_mode(dev).ok().map(|(p, _)| p);
+        let mut applied_perf_mode: Option<PerfMode> = None;
+        let mut ec_drifted = false;
+        if let Some(target_mode) = target_mode_for_drift(current, live_perf, &self.config) {
+            ec_drifted = true;
+            info!(
+                "Display/Modern Standby wake detected EC perf mode drift ({:?} != {:?}); restoring {:?} (power_source={:?})",
+                live_perf, target_mode, target_mode, current
+            );
+            if let Err(e) = command::set_perf_mode(dev, target_mode) {
+                warn!(
+                    "Failed to restore perf mode {:?} on display resume: {}",
+                    target_mode, e
+                );
+                let fallback = dev.info.exit_perf_mode(current == PowerSource::Battery);
+                if target_mode != fallback {
+                    info!("Falling back to {:?} on display resume", fallback);
+                    if command::set_perf_mode(dev, fallback).is_ok() {
+                        applied_perf_mode = Some(fallback);
+                    }
+                }
+            } else {
+                applied_perf_mode = Some(target_mode);
+            }
+        }
+        let active_perf = applied_perf_mode.or(live_perf);
+
+        if self.supports(dev, "lid-logo") {
+            let current_logo = command::get_logo_mode(dev).ok();
+            if let Some(action) = lid_logo_action_for_resume(current, current_logo, &self.config) {
+                let mut ec_ok = true;
+                if let Some(mode) = action.set_mode {
+                    info!(
+                        "Reconciling lid logo {:?} on display resume (power_source={:?})",
+                        mode, current
+                    );
+                    if let Err(e) = command::set_logo_mode(dev, mode) {
+                        warn!(
+                            "Failed to reconcile lid logo {:?} on display resume: {}",
+                            mode, e
+                        );
+                        ec_ok = false;
+                    }
+                }
+                if (ec_ok || action.next_saved_mode.is_some())
+                    && self.config.saved_lid_logo_mode != action.next_saved_mode
+                {
+                    self.config.saved_lid_logo_mode = action.next_saved_mode;
+                    if let Err(e) = self.config.save() {
+                        warn!(
+                            "Failed to persist saved lid logo mode on display resume: {}",
+                            e
+                        );
+                    }
+                }
+            }
+        }
+
+        if ec_drifted {
+            // If EC reset its perf mode during Modern Standby, re-apply keyboard lighting too
+            self.last_applied_effect = None;
+        }
+        if let Some(action) = keyboard_action_for_resume(current, active_perf, &self.config) {
+            self.apply_keyboard_action(action, "display resume");
+        }
+        self.last_power_source = Some(current);
     }
 
     /// Restores the connected laptop descriptor's exit performance mode for the current

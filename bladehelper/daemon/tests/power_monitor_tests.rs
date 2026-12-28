@@ -1,8 +1,9 @@
 #[cfg(windows)]
 use bladehelper_daemon::power_monitor::PowerMonitor;
 use bladehelper_daemon::power_monitor::{
-    classify_power_event, PowerEventFilter, PowerEventKind, PBT_APMRESUMEAUTOMATIC,
-    PBT_APMRESUMESUSPEND, PBT_APMSUSPEND, PBT_POWERSETTINGCHANGE,
+    classify_power_event, PowerEventFilter, PowerEventKind, DISPLAY_STATE_DIMMED,
+    DISPLAY_STATE_OFF, DISPLAY_STATE_ON, PBT_APMRESUMEAUTOMATIC, PBT_APMRESUMESUSPEND,
+    PBT_APMSUSPEND, PBT_POWERSETTINGCHANGE,
 };
 #[cfg(windows)]
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -68,6 +69,46 @@ fn test_power_event_filter_suppresses_ac_battery_events_during_s0_sleep() {
         Some(PowerEventKind::SystemResumed)
     );
     assert!(!filter.is_suspended());
+}
+
+#[test]
+fn test_power_event_filter_tracks_modern_standby_display_wake_and_closed_lid_burst() {
+    let mut filter = PowerEventFilter::new();
+
+    // Initial startup callback with display already ON must not emit a spurious resume
+    assert_eq!(filter.on_display_state(DISPLAY_STATE_ON), None);
+    assert!(!filter.is_display_off());
+
+    // Display dim is ignored
+    assert_eq!(filter.on_display_state(DISPLAY_STATE_DIMMED), None);
+    assert!(!filter.is_display_off());
+
+    // AC Modern Standby (506/507) without PBT_APMSUSPEND: Off -> On emits DisplayResumed
+    assert_eq!(filter.on_display_state(DISPLAY_STATE_OFF), None);
+    assert!(filter.is_display_off());
+    assert_eq!(
+        filter.on_display_state(DISPLAY_STATE_ON),
+        Some(PowerEventKind::DisplayResumed)
+    );
+    assert!(!filter.is_display_off());
+
+    // Closed-lid AC/DC Display Burst scenario:
+    // 1. Lid closed -> display Off
+    assert_eq!(filter.on_display_state(DISPLAY_STATE_OFF), None);
+    // 2. Enters deep S0 sleep
+    assert_eq!(filter.on_raw_event(PBT_APMSUSPEND), None);
+    // 3. Charger plugged in while lid still closed -> PBT_APMRESUMEAUTOMATIC fires, display stays Off
+    assert_eq!(
+        filter.on_raw_event(PBT_APMRESUMEAUTOMATIC),
+        Some(PowerEventKind::SystemResumed)
+    );
+    assert!(filter.is_display_off());
+    // 4. Later, user opens lid -> display turns On without a second PBT_APMRESUMEAUTOMATIC
+    assert_eq!(
+        filter.on_display_state(DISPLAY_STATE_ON),
+        Some(PowerEventKind::DisplayResumed)
+    );
+    assert!(!filter.is_display_off());
 }
 
 #[cfg(windows)]

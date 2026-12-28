@@ -12,6 +12,11 @@ pub const PBT_APMRESUMESUSPEND: u32 = 0x0007;
 pub const PBT_APMRESUMEAUTOMATIC: u32 = 0x0012;
 pub const PBT_POWERSETTINGCHANGE: u32 = 0x8013;
 
+/// Windows console display state values delivered with `GUID_CONSOLE_DISPLAY_STATE`.
+pub const DISPLAY_STATE_OFF: u32 = 0;
+pub const DISPLAY_STATE_ON: u32 = 1;
+pub const DISPLAY_STATE_DIMMED: u32 = 2;
+
 /// Kind of OS power event delivered to the daemon.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PowerEventKind {
@@ -21,6 +26,9 @@ pub enum PowerEventKind {
     SystemSuspended,
     /// System resumed from sleep, Modern Standby, or hibernate.
     SystemResumed,
+    /// Console display turned back on after being off (catches Modern Standby `506`/`507`
+    /// and lid-open cycles on AC where Windows does not fire `PBT_APMRESUMEAUTOMATIC`).
+    DisplayResumed,
 }
 
 /// Classifies a Windows power broadcast event into a [`PowerEventKind`].
@@ -38,23 +46,33 @@ pub fn classify_power_event(event_type: u32) -> Option<PowerEventKind> {
 /// while the system is suspended in S0 Modern Standby / sleep, preventing unnecessary USB
 /// HID wakeups or lighting/profile changes while asleep. On wake (`PBT_APMRESUMEAUTOMATIC`
 /// / `PBT_APMRESUMESUSPEND`), clears the suspended flag and emits `SystemResumed` so the
-/// daemon reconciles all EC states for the current power source.
+/// daemon reconciles all EC states for the current power source. Also tracks
+/// `GUID_CONSOLE_DISPLAY_STATE` (`Off` → `On`) to catch Modern Standby (`506`/`507`) and
+/// lid-open wakes on AC where Windows does not emit `PBT_APMRESUMEAUTOMATIC`.
 #[derive(Debug, Default)]
 pub struct PowerEventFilter {
     suspended: bool,
+    display_off: bool,
 }
 
 impl PowerEventFilter {
     pub const fn new() -> Self {
-        Self { suspended: false }
+        Self {
+            suspended: false,
+            display_off: false,
+        }
     }
 
     pub const fn is_suspended(&self) -> bool {
         self.suspended
     }
 
-    /// Processes a raw Windows `PBT_*` power broadcast event and returns whether the daemon
-    /// should dispatch a [`PowerEventKind`] now.
+    pub const fn is_display_off(&self) -> bool {
+        self.display_off
+    }
+
+    /// Processes a raw Windows `PBT_*` power broadcast event (suspend/resume or
+    /// `GUID_ACDC_POWER_SOURCE`) and returns whether the daemon should dispatch an event now.
     pub fn on_raw_event(&mut self, event_type: u32) -> Option<PowerEventKind> {
         match event_type {
             PBT_APMSUSPEND => {
@@ -63,6 +81,10 @@ impl PowerEventFilter {
             }
             PBT_APMRESUMEAUTOMATIC | PBT_APMRESUMESUSPEND => {
                 self.suspended = false;
+                // Keep `display_off` tracking the real console display state: during a closed-lid
+                // AC/DC Display Burst wake, the display stays off and only turns on later when the
+                // lid is opened (without another PBT_APMRESUMEAUTOMATIC). If the display does turn
+                // on immediately on wake, the 1000ms SystemResumed coalesce window merges them.
                 Some(PowerEventKind::SystemResumed)
             }
             PBT_POWERSETTINGCHANGE => {
@@ -70,6 +92,30 @@ impl PowerEventFilter {
                     None
                 } else {
                     Some(PowerEventKind::PowerSourceChanged)
+                }
+            }
+            _ => None,
+        }
+    }
+
+    /// Processes a `GUID_CONSOLE_DISPLAY_STATE` payload (`0` = Off, `1` = On, `2` = Dimmed).
+    ///
+    /// Emits `DisplayResumed` only on an `Off` → `On` transition while not suspended (never
+    /// on the initial registration callback when the display is already on, and never while
+    /// turning off or dimmed).
+    pub fn on_display_state(&mut self, state: u32) -> Option<PowerEventKind> {
+        match state {
+            DISPLAY_STATE_OFF => {
+                self.display_off = true;
+                None
+            }
+            DISPLAY_STATE_ON => {
+                let was_off = self.display_off;
+                self.display_off = false;
+                if was_off && !self.suspended {
+                    Some(PowerEventKind::DisplayResumed)
+                } else {
+                    None
                 }
             }
             _ => None,
@@ -116,7 +162,7 @@ impl PowerMonitor {
             match win::register_notifications(tx.clone()) {
                 Ok(guard) => {
                     info!(
-                        "Power monitor active (event-driven via GUID_ACDC_POWER_SOURCE + suspend/resume; zero idle polling)"
+                        "Power monitor active (event-driven via GUID_ACDC_POWER_SOURCE + GUID_CONSOLE_DISPLAY_STATE + suspend/resume; zero idle polling)"
                     );
                     let worker = thread::spawn(move || {
                         while let Ok(sig) = rx.recv() {
@@ -131,6 +177,7 @@ impl PowerMonitor {
                                     let mut deadline = std::time::Instant::now()
                                         + Duration::from_millis(match kind {
                                             PowerEventKind::SystemResumed => 1000,
+                                            PowerEventKind::DisplayResumed => 500,
                                             PowerEventKind::PowerSourceChanged => 250,
                                             PowerEventKind::SystemSuspended => 0,
                                         });
@@ -161,6 +208,15 @@ impl PowerMonitor {
                                                     kind = PowerEventKind::SystemResumed;
                                                     deadline = std::time::Instant::now()
                                                         + Duration::from_millis(1000);
+                                                }
+                                            }
+                                            Ok(MonitorSignal::Event(
+                                                PowerEventKind::DisplayResumed,
+                                            )) => {
+                                                if kind == PowerEventKind::PowerSourceChanged {
+                                                    kind = PowerEventKind::DisplayResumed;
+                                                    deadline = std::time::Instant::now()
+                                                        + Duration::from_millis(500);
                                                 }
                                             }
                                             Ok(MonitorSignal::Event(
@@ -257,19 +313,22 @@ impl Drop for PowerMonitor {
 
 #[cfg(windows)]
 mod win {
-    use super::{MonitorSignal, PowerEventFilter, PBT_APMSUSPEND};
+    use super::{MonitorSignal, PowerEventFilter, PBT_APMSUSPEND, PBT_POWERSETTINGCHANGE};
     use log::warn;
     use std::ffi::c_void;
     use std::ptr;
     use std::sync::mpsc::Sender;
     use std::sync::Mutex;
+    use windows_sys::core::GUID;
     use windows_sys::Win32::Foundation::{ERROR_SUCCESS, HANDLE};
     use windows_sys::Win32::System::Power::{
         PowerRegisterSuspendResumeNotification, PowerSettingRegisterNotification,
         PowerSettingUnregisterNotification, PowerUnregisterSuspendResumeNotification,
-        DEVICE_NOTIFY_SUBSCRIBE_PARAMETERS, HPOWERNOTIFY,
+        DEVICE_NOTIFY_SUBSCRIBE_PARAMETERS, HPOWERNOTIFY, POWERBROADCAST_SETTING,
     };
-    use windows_sys::Win32::System::SystemServices::GUID_ACDC_POWER_SOURCE;
+    use windows_sys::Win32::System::SystemServices::{
+        GUID_ACDC_POWER_SOURCE, GUID_CONSOLE_DISPLAY_STATE,
+    };
     use windows_sys::Win32::UI::WindowsAndMessaging::DEVICE_NOTIFY_CALLBACK;
 
     struct CallbackState {
@@ -279,6 +338,7 @@ mod win {
 
     pub struct RegistrationGuard {
         power_handle: HPOWERNOTIFY,
+        display_handle: HPOWERNOTIFY,
         suspend_handle: HPOWERNOTIFY,
         // Heap-allocated parameter block kept alive across the entire registration
         _params: Box<DEVICE_NOTIFY_SUBSCRIBE_PARAMETERS>,
@@ -299,6 +359,12 @@ mod win {
                     }
                     self.power_handle = 0;
                 }
+                if self.display_handle != 0 {
+                    if PowerSettingUnregisterNotification(self.display_handle) != ERROR_SUCCESS {
+                        all_unregistered = false;
+                    }
+                    self.display_handle = 0;
+                }
                 if self.suspend_handle != 0 {
                     if PowerUnregisterSuspendResumeNotification(self.suspend_handle)
                         != ERROR_SUCCESS
@@ -316,10 +382,14 @@ mod win {
         }
     }
 
+    fn guid_eq(a: &GUID, b: &GUID) -> bool {
+        a.data1 == b.data1 && a.data2 == b.data2 && a.data3 == b.data3 && a.data4 == b.data4
+    }
+
     unsafe extern "system" fn power_callback(
         context: *const c_void,
         event_type: u32,
-        _setting: *const c_void,
+        setting: *const c_void,
     ) -> u32 {
         if !context.is_null() {
             let state_lock = &*(context as *const Mutex<CallbackState>);
@@ -327,6 +397,19 @@ mod win {
                 if event_type == PBT_APMSUSPEND {
                     let _ = state.filter.on_raw_event(event_type);
                     let _ = state.tx.send(MonitorSignal::Suspended);
+                } else if event_type == PBT_POWERSETTINGCHANGE && !setting.is_null() {
+                    let pbs = &*(setting as *const POWERBROADCAST_SETTING);
+                    if guid_eq(&pbs.PowerSetting, &GUID_CONSOLE_DISPLAY_STATE) {
+                        if pbs.DataLength >= std::mem::size_of::<u32>() as u32 {
+                            let display_state =
+                                ptr::read_unaligned(pbs.Data.as_ptr() as *const u32);
+                            if let Some(kind) = state.filter.on_display_state(display_state) {
+                                let _ = state.tx.send(MonitorSignal::Event(kind));
+                            }
+                        }
+                    } else if let Some(kind) = state.filter.on_raw_event(event_type) {
+                        let _ = state.tx.send(MonitorSignal::Event(kind));
+                    }
                 } else if let Some(kind) = state.filter.on_raw_event(event_type) {
                     let _ = state.tx.send(MonitorSignal::Event(kind));
                 }
@@ -363,6 +446,23 @@ mod win {
             return Err(std::io::Error::from_raw_os_error(status as i32));
         }
 
+        let mut display_handle: HPOWERNOTIFY = 0;
+        let display_status = unsafe {
+            PowerSettingRegisterNotification(
+                &GUID_CONSOLE_DISPLAY_STATE,
+                DEVICE_NOTIFY_CALLBACK,
+                (&mut *params as *mut DEVICE_NOTIFY_SUBSCRIBE_PARAMETERS).cast(),
+                &mut display_handle as *mut HPOWERNOTIFY as *mut HANDLE,
+            )
+        };
+        if display_status != ERROR_SUCCESS {
+            warn!(
+                "Failed to register Windows console display state notifications ({}); AC/Battery and suspend/resume events remain active",
+                display_status
+            );
+            display_handle = 0;
+        }
+
         let mut suspend_handle: HPOWERNOTIFY = 0;
         let suspend_status = unsafe {
             PowerRegisterSuspendResumeNotification(
@@ -381,6 +481,7 @@ mod win {
 
         Ok(RegistrationGuard {
             power_handle,
+            display_handle,
             suspend_handle,
             _params: params,
             _ctx: ctx_ptr,

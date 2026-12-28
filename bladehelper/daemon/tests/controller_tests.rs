@@ -3,8 +3,8 @@ use bladehelper_daemon::controller::{
     effective_lid_logo_mode, keyboard_action_for_resume, keyboard_action_for_transition,
     lid_logo_action_for_resume, lid_logo_action_for_transition, needs_normal_device_mode_reset,
     resolve_cached_features, resolve_cached_keyboard_effects, resolve_keyboard_effect,
-    should_defer_lid_logo_change, target_mode_for_resume, target_mode_for_transition,
-    DeviceController, KeyboardLightingAction,
+    should_defer_lid_logo_change, target_mode_for_drift, target_mode_for_resume,
+    target_mode_for_transition, DeviceController, KeyboardLightingAction,
 };
 use librazer::feature;
 use librazer::types::{
@@ -151,6 +151,41 @@ fn test_target_mode_for_resume() {
         ..cfg
     };
     assert_eq!(target_mode_for_resume(PowerSource::UsbC(100), &disabled), None);
+}
+
+#[test]
+fn test_target_mode_for_drift_restores_only_when_ec_diverges() {
+    let cfg = DaemonConfig {
+        auto_switch_power_profile: true,
+        ac_perf_mode: PerfMode::Silent,
+        battery_perf_mode: PerfMode::BatteryBalanced,
+        ..DaemonConfig::default()
+    };
+
+    // EC hardware reset to Performance while AC config is Silent -> restore Silent
+    assert_eq!(
+        target_mode_for_drift(PowerSource::UsbC(100), Some(PerfMode::Performance), &cfg),
+        Some(PerfMode::Silent)
+    );
+    // Already in Silent -> no-op (preserves manual fan state & avoids redundant EC write)
+    assert_eq!(
+        target_mode_for_drift(PowerSource::UsbC(100), Some(PerfMode::Silent), &cfg),
+        None
+    );
+    // Unreadable live EC mode -> reconcile to configured mode
+    assert_eq!(
+        target_mode_for_drift(PowerSource::Battery, None, &cfg),
+        Some(PerfMode::BatteryBalanced)
+    );
+    // Disabled auto-switch -> never overrides
+    let disabled = DaemonConfig {
+        auto_switch_power_profile: false,
+        ..cfg
+    };
+    assert_eq!(
+        target_mode_for_drift(PowerSource::UsbC(100), Some(PerfMode::Performance), &disabled),
+        None
+    );
 }
 
 #[test]
