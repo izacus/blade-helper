@@ -39,8 +39,8 @@ mod app {
     use tray_icon::{menu::MenuEvent, MouseButton, MouseButtonState, TrayIcon, TrayIconEvent};
     use windows_sys::core::BOOL;
     use windows_sys::Win32::Foundation::{
-        CloseHandle, GetLastError, ERROR_ALREADY_EXISTS, HANDLE, HWND, LPARAM, POINT, RECT,
-        WAIT_OBJECT_0,
+        CloseHandle, GetLastError, ERROR_ALREADY_EXISTS, HANDLE, HWND, LPARAM, LRESULT, POINT,
+        RECT, WAIT_OBJECT_0, WPARAM,
     };
     use windows_sys::Win32::Graphics::Dwm::{
         DwmSetWindowAttribute, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND,
@@ -57,12 +57,14 @@ mod app {
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::ReleaseCapture;
     use windows_sys::Win32::UI::Shell::ShellExecuteW;
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        AllowSetForegroundWindow, EnumWindows, GetCursorPos, GetForegroundWindow, GetWindowLongW,
-        GetWindowRect, GetWindowTextW, GetWindowThreadProcessId, SendMessageW, SetForegroundWindow,
-        SetLayeredWindowAttributes, SetWindowLongW, SetWindowPos, SystemParametersInfoW, ASFW_ANY,
-        GWL_EXSTYLE, HTCAPTION, LWA_ALPHA, SPI_GETCLIENTAREAANIMATION, SPI_GETWORKAREA,
-        SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SW_SHOWNORMAL,
-        WM_NCLBUTTONDOWN, WS_EX_APPWINDOW, WS_EX_LAYERED, WS_EX_TOOLWINDOW,
+        AllowSetForegroundWindow, CreateWindowExW, DefWindowProcW, DestroyWindow, EnumWindows,
+        GetCursorPos, GetForegroundWindow, GetWindowLongW, GetWindowRect, GetWindowTextW,
+        GetWindowThreadProcessId, RegisterClassW, SendMessageW, SetForegroundWindow,
+        SetLayeredWindowAttributes, SetWindowLongW, SetWindowPos, SystemParametersInfoW,
+        UnregisterClassW, ASFW_ANY, GWL_EXSTYLE, HTCAPTION, LWA_ALPHA, SPI_GETCLIENTAREAANIMATION,
+        SPI_GETWORKAREA, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER,
+        SW_SHOWNORMAL, WM_CLOSE, WM_ENDSESSION, WM_NCLBUTTONDOWN, WM_QUERYENDSESSION, WNDCLASSW,
+        WS_EX_APPWINDOW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_OVERLAPPED,
     };
 
     /// Set to true when the user manually drags the flyout; reset to false when re-opened from tray.
@@ -83,6 +85,105 @@ mod app {
 
     const SINGLE_INSTANCE_MUTEX: &str = "Local\\BladeHelperWinSingleInstance\0";
     const SHOW_WINDOW_EVENT: &str = "Local\\BladeHelperWinShowEvent\0";
+    const SHUTDOWN_WINDOW_CLASS: &str = "BladeHelperShutdownWindow\0";
+
+    /// Tears down any open modal/flyout, removes the system tray icon deterministically,
+    /// and quits the Slint event loop cleanly.
+    fn quit_ui_cleanly() {
+        PICKER_CANCEL_SEQ.fetch_add(1, Ordering::AcqRel);
+        color_picker::close_active_picker();
+        destroy_active_window();
+        TRAY_ICON.with(|slot| *slot.borrow_mut() = None);
+        let _ = slint::quit_event_loop();
+    }
+
+    /// Persistent hidden top-level window on the UI thread that receives external `WM_CLOSE`
+    /// (e.g., `taskkill /IM bladehelper.exe`, WiX `CloseMessage`) and Windows session-end /
+    /// Restart Manager messages (`WM_QUERYENDSESSION` / `WM_ENDSESSION`) so installers and OS
+    /// shutdown can exit BladeHelper cleanly without leaving a ghost tray icon.
+    struct ShutdownWindow {
+        hwnd: HWND,
+        class_name: Vec<u16>,
+    }
+
+    impl ShutdownWindow {
+        fn create() -> Option<Self> {
+            unsafe extern "system" fn wnd_proc(
+                hwnd: HWND,
+                msg: u32,
+                wparam: WPARAM,
+                lparam: LPARAM,
+            ) -> LRESULT {
+                match msg {
+                    WM_QUERYENDSESSION => 1,
+                    WM_CLOSE => {
+                        quit_ui_cleanly();
+                        0
+                    }
+                    WM_ENDSESSION => {
+                        if wparam != 0 {
+                            quit_ui_cleanly();
+                        }
+                        0
+                    }
+                    _ => DefWindowProcW(hwnd, msg, wparam, lparam),
+                }
+            }
+
+            let class_name: Vec<u16> = SHUTDOWN_WINDOW_CLASS.encode_utf16().collect();
+            let title: Vec<u16> = "BladeHelperShutdown\0".encode_utf16().collect();
+            unsafe {
+                let wc = WNDCLASSW {
+                    style: 0,
+                    lpfnWndProc: Some(wnd_proc),
+                    cbClsExtra: 0,
+                    cbWndExtra: 0,
+                    hInstance: std::ptr::null_mut(),
+                    hIcon: std::ptr::null_mut(),
+                    hCursor: std::ptr::null_mut(),
+                    hbrBackground: std::ptr::null_mut(),
+                    lpszMenuName: std::ptr::null(),
+                    lpszClassName: class_name.as_ptr(),
+                };
+                if RegisterClassW(&wc) == 0 {
+                    warn!("RegisterClassW for ShutdownWindow failed: {}", GetLastError());
+                    return None;
+                }
+                let hwnd = CreateWindowExW(
+                    WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+                    class_name.as_ptr(),
+                    title.as_ptr(),
+                    WS_OVERLAPPED,
+                    0,
+                    0,
+                    0,
+                    0,
+                    std::ptr::null_mut(),
+                    std::ptr::null_mut(),
+                    std::ptr::null_mut(),
+                    std::ptr::null(),
+                );
+                if hwnd.is_null() {
+                    warn!("CreateWindowExW for ShutdownWindow failed: {}", GetLastError());
+                    UnregisterClassW(class_name.as_ptr(), std::ptr::null_mut());
+                    return None;
+                }
+                Some(Self { hwnd, class_name })
+            }
+        }
+    }
+
+    impl Drop for ShutdownWindow {
+        fn drop(&mut self) {
+            unsafe {
+                if !self.hwnd.is_null() {
+                    DestroyWindow(self.hwnd);
+                    self.hwnd = std::ptr::null_mut();
+                }
+                UnregisterClassW(self.class_name.as_ptr(), std::ptr::null_mut());
+            }
+        }
+    }
 
     /// Holds the Win32 single-instance mutex and show-signal event for the lifetime of the app.
     struct SingleInstanceGuard {
@@ -1454,6 +1555,7 @@ mod app {
         // created lazily on open and destroyed on close to keep idle memory minimal.
         let (tray, tray_ids) = create_tray()?;
         TRAY_ICON.with(|slot| *slot.borrow_mut() = Some(tray));
+        let shutdown_window = ShutdownWindow::create();
 
         // Track when the popup was shown, whether it gained foreground focus, and
         // create timers/hide_popup FIRST so every hide path (X, Escape, Alt+F4, links) stops timers!
@@ -1782,7 +1884,38 @@ mod app {
 
         // Keep event loop alive even when window is hidden to tray
         slint::run_event_loop_until_quit()?;
+        destroy_active_window();
+        TRAY_ICON.with(|slot| *slot.borrow_mut() = None);
+        drop(shutdown_window);
         Ok(())
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn shutdown_window_handles_close_and_session_end_without_matching_flyout_hwnd() {
+            let sw = ShutdownWindow::create().expect("ShutdownWindow should be created");
+            assert!(!sw.hwnd.is_null());
+            assert_ne!(
+                find_own_bladehelper_hwnd(),
+                sw.hwnd,
+                "ShutdownWindow must never be mistaken for the BladeHelper flyout window"
+            );
+
+            unsafe {
+                assert_eq!(SendMessageW(sw.hwnd, WM_QUERYENDSESSION, 0, 0), 1);
+                assert_eq!(SendMessageW(sw.hwnd, WM_CLOSE, 0, 0), 0);
+                assert_eq!(SendMessageW(sw.hwnd, WM_ENDSESSION, 1, 0), 0);
+            }
+
+            drop(sw);
+
+            // Dropping should unregister the window class so recreation succeeds cleanly.
+            let sw2 = ShutdownWindow::create().expect("ShutdownWindow should recreate after drop");
+            assert!(!sw2.hwnd.is_null());
+        }
     }
 }
 

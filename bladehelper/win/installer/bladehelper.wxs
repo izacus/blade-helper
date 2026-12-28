@@ -15,10 +15,13 @@
         AllowSameVersionUpgrades="yes"
         DowngradeErrorMessage="A newer version of BladeHelper is already installed." />
 
-    <!-- Close any running bladehelper.exe tray process cleanly on upgrade/uninstall (no reboot prompts) -->
+    <!-- Fallback: close any remaining bladehelper.exe (e.g., another user session or elevated)
+         during deferred execution with no reboot prompts -->
     <util:CloseApplication
         Id="CloseBladeHelperUI"
         Target="bladehelper.exe"
+        CloseMessage="yes"
+        EndSessionMessage="yes"
         TerminateProcess="1"
         RebootPrompt="no" />
 
@@ -109,6 +112,32 @@
       <ComponentRef Id="DataDirComponent" />
       <ComponentRef Id="StartMenuShortcutComponent" />
     </Feature>
+
+    <!-- Close any running bladehelper.exe in the user's session BEFORE InstallValidate so
+         neither the new MSI nor the old MSI (via RemoveExistingProducts) shows Files-in-Use
+         prompts. Sends graceful WM_CLOSE first (clean tray icon teardown), then falls back to
+         force-kill after ~1s for older installed versions that lack ShutdownWindow. -->
+    <SetProperty
+        Id="WixQuietExecCmdLine"
+        Value="&quot;[System64Folder]cmd.exe&quot; /c &quot;&quot;[System64Folder]taskkill.exe&quot; /IM bladehelper.exe &gt;nul 2&gt;&amp;1 &amp; if not errorlevel 128 (&quot;[System64Folder]ping.exe&quot; -n 2 127.0.0.1 &gt;nul &amp; &quot;[System64Folder]taskkill.exe&quot; /F /IM bladehelper.exe &gt;nul 2&gt;&amp;1)&quot;"
+        Before="CloseBladeHelperUIBeforeValidate"
+        Sequence="execute"
+        Condition="NOT UPGRADINGPRODUCTCODE" />
+
+    <CustomAction
+        Id="CloseBladeHelperUIBeforeValidate"
+        BinaryRef="Wix4UtilCA_$(sys.BUILDARCHSHORT)"
+        DllEntry="WixQuietExec"
+        Execute="immediate"
+        Impersonate="yes"
+        Return="ignore" />
+
+    <InstallExecuteSequence>
+      <Custom
+          Action="CloseBladeHelperUIBeforeValidate"
+          Before="InstallValidate"
+          Condition="NOT UPGRADINGPRODUCTCODE" />
+    </InstallExecuteSequence>
 
     <!-- Launch BladeHelper UI unelevated in the interactive user's session after full-UI
          install/upgrade (skipped during uninstall, /qn silent, and /qb basic-UI installs) -->
