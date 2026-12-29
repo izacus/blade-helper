@@ -27,6 +27,11 @@ pub struct DaemonConfig {
     /// Saved lid logo mode to restore when returning to AC power.
     #[serde(default)]
     pub saved_lid_logo_mode: Option<LogoMode>,
+    /// Automatically switch the internal display to its lowest refresh rate (e.g. 60Hz)
+    /// on battery and restore its highest refresh rate (e.g. 120Hz) on AC power when
+    /// Windows Dynamic Refresh Rate (DRR / VRR) is unavailable.
+    #[serde(default)]
+    pub switch_refresh_rate_on_battery: bool,
     /// Optional hex RGB color for keyboard backlight when plugged in (e.g. `"#44d62c"`).
     /// When omitted (`None`), keyboard color is left untouched on AC power.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -83,6 +88,7 @@ impl Default for DaemonConfig {
             poll_interval_ms: 2000,
             disable_lid_logo_on_battery: false,
             saved_lid_logo_mode: None,
+            switch_refresh_rate_on_battery: false,
             ac_keyboard_color: None,
             battery_keyboard_color: None,
             ac_keyboard_brightness: None,

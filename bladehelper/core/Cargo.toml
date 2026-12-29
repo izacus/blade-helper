@@ -1,6 +1,6 @@
 [package]
 name = "bladehelper-core"
-version = "1.1.5"
+version = "1.2.0"
 edition = "2021"
 description = "Shared IPC protocol, configuration, and daemon types for bladehelper"
 license = "MIT"
@@ -20,7 +20,9 @@ directories = "6.0"
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.101", features = [
+    "Win32_Devices_Display",
     "Win32_Foundation",
+    "Win32_Graphics_Gdi",
     "Win32_Security",
     "Win32_Security_Authorization",
     "Win32_Storage_FileSystem",

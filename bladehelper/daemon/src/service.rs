@@ -1,10 +1,10 @@
 #[cfg(windows)]
 pub mod win_service {
-    use log::{error, info};
+    use log::{debug, error, info};
     use std::ffi::OsString;
     use std::sync::{
         atomic::{AtomicBool, Ordering},
-        Arc,
+        mpsc, Arc,
     };
     use std::time::Duration;
     use windows_service::{
@@ -12,7 +12,7 @@ pub mod win_service {
         service::{
             ServiceAccess, ServiceControl, ServiceControlAccept, ServiceErrorControl,
             ServiceExitCode, ServiceInfo, ServiceStartType, ServiceState, ServiceStatus,
-            ServiceType,
+            ServiceType, SessionChangeReason,
         },
         service_control_handler::{self, ServiceControlHandlerResult},
         service_dispatcher,
@@ -39,6 +39,7 @@ pub mod win_service {
     fn run_service_inner() -> windows_service::Result<()> {
         let shutdown = Arc::new(AtomicBool::new(false));
         let shutdown_handler = shutdown.clone();
+        let (session_tx, session_rx) = mpsc::channel::<()>();
 
         let status_handle =
             service_control_handler::register(SERVICE_NAME, move |control| match control {
@@ -53,6 +54,21 @@ pub mod win_service {
                     });
                     ServiceControlHandlerResult::NoError
                 }
+                ServiceControl::SessionChange(param) => {
+                    if matches!(
+                        param.reason,
+                        SessionChangeReason::SessionLogon
+                            | SessionChangeReason::SessionUnlock
+                            | SessionChangeReason::ConsoleConnect
+                    ) {
+                        debug!(
+                            "{} received session event {:?} (session {})",
+                            SERVICE_NAME, param.reason, param.notification.session_id
+                        );
+                        let _ = session_tx.send(());
+                    }
+                    ServiceControlHandlerResult::NoError
+                }
                 ServiceControl::Interrogate => ServiceControlHandlerResult::NoError,
                 _ => ServiceControlHandlerResult::NotImplemented,
             })?;
@@ -60,7 +76,9 @@ pub mod win_service {
         status_handle.set_service_status(ServiceStatus {
             service_type: ServiceType::OWN_PROCESS,
             current_state: ServiceState::Running,
-            controls_accepted: ServiceControlAccept::STOP | ServiceControlAccept::SHUTDOWN,
+            controls_accepted: ServiceControlAccept::STOP
+                | ServiceControlAccept::SHUTDOWN
+                | ServiceControlAccept::SESSION_CHANGE,
             exit_code: ServiceExitCode::Win32(0),
             checkpoint: 0,
             wait_hint: Duration::default(),
@@ -68,7 +86,7 @@ pub mod win_service {
         })?;
 
         info!("{} service running", SERVICE_NAME);
-        crate::run_daemon_loop(shutdown);
+        crate::run_daemon_loop(shutdown, Some(session_rx));
 
         let _ = status_handle.set_service_status(ServiceStatus {
             service_type: ServiceType::OWN_PROCESS,

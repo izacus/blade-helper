@@ -53,6 +53,7 @@ fn compat_v0_9_minimal_config_loads_and_defaults_new_fields() {
     // Fields added in later versions must fall back to safe defaults
     assert!(!cfg.disable_lid_logo_on_battery);
     assert_eq!(cfg.saved_lid_logo_mode, None);
+    assert!(!cfg.switch_refresh_rate_on_battery);
 }
 
 #[test]
@@ -66,6 +67,7 @@ fn compat_v1_0_0_full_config_loads_exact_values() {
     assert_eq!(cfg.poll_interval_ms, 2000);
     assert!(cfg.disable_lid_logo_on_battery);
     assert_eq!(cfg.saved_lid_logo_mode, Some(LogoMode::Static));
+    assert!(!cfg.switch_refresh_rate_on_battery);
     assert_eq!(cfg.ac_keyboard_color, None);
     assert_eq!(cfg.battery_keyboard_color, None);
     assert_eq!(cfg.ac_keyboard_brightness, None);
@@ -135,6 +137,23 @@ color = { r = 255, g = 0, b = 0 }
             color: Rgb::new(255, 0, 0)
         })
     );
+
+    let reserialized = toml::to_string_pretty(&cfg).unwrap();
+    let reparsed: DaemonConfig = toml::from_str(&reserialized).unwrap();
+    assert_eq!(reparsed, cfg);
+}
+
+#[test]
+fn compat_switch_refresh_rate_on_battery_parses_and_roundtrips() {
+    let toml_doc = r#"
+auto_switch_power_profile = true
+ac_perf_mode = "Balanced"
+battery_perf_mode = "BatterySaver"
+switch_refresh_rate_on_battery = true
+"#;
+    let cfg: DaemonConfig =
+        toml::from_str(toml_doc).expect("switch_refresh_rate_on_battery TOML must parse cleanly");
+    assert!(cfg.switch_refresh_rate_on_battery);
 
     let reserialized = toml::to_string_pretty(&cfg).unwrap();
     let reparsed: DaemonConfig = toml::from_str(&reserialized).unwrap();

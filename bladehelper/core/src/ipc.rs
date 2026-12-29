@@ -208,6 +208,43 @@ pub fn is_authorized_client_exe(daemon_exe: &Path, client_exe: &Path) -> bool {
     }
 }
 
+/// Returns `true` if the connecting IPC client's Windows session ID is authorized to
+/// communicate with the daemon:
+/// - Always permits same-session peers (e.g. foreground dev mode or Session 0 self-ping).
+/// - When running in Session 0 (`--service`), permits only the active physical console session
+///   (`WTSGetActiveConsoleSessionId`), blocking cross-session RDP / switched-out sessions from
+///   disrupting the console user's display or EC state.
+pub fn is_authorized_client_session(
+    daemon_session: u32,
+    client_session: u32,
+    active_console_session: u32,
+) -> bool {
+    if client_session == daemon_session {
+        return true;
+    }
+    active_console_session != 0
+        && active_console_session != 0xFFFF_FFFF
+        && client_session == active_console_session
+}
+
+/// Queries the Windows Terminal Services session ID of the client process connected to a
+/// Windows named pipe stream.
+#[cfg(windows)]
+pub fn peer_session_id(stream: &Stream) -> std::io::Result<u32> {
+    use std::os::windows::io::{AsHandle, AsRawHandle};
+    use windows_sys::Win32::System::Pipes::GetNamedPipeClientSessionId;
+
+    let raw_handle = match stream {
+        Stream::NamedPipe(pipe) => pipe.as_handle().as_raw_handle(),
+    };
+    let mut session_id: u32 = 0;
+    let ok = unsafe { GetNamedPipeClientSessionId(raw_handle.cast(), &mut session_id) };
+    if ok == 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(session_id)
+}
+
 /// Queries the full executable path of the client process connected to a Windows named pipe stream.
 #[cfg(windows)]
 pub fn peer_executable_path(stream: &Stream) -> std::io::Result<PathBuf> {

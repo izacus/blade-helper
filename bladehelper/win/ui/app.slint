@@ -79,6 +79,7 @@ export component MainWindow inherits Window {
     in property <int> display-max-hz: 120;
     in-out property <int> display-current-hz: 120;
     in-out property <bool> display-drr-enabled: false;
+    in-out property <bool> display-switch-on-battery: false;
 
     // Keyboard & lighting
     in-out property <int> keyboard-brightness: 128;
@@ -125,6 +126,7 @@ export component MainWindow inherits Window {
     callback open-dynamic-lighting();
     callback display-refresh-rate-selected(int);
     callback display-drr-toggled(bool);
+    callback display-switch-on-battery-toggled(bool);
 
     // Focus helper called when popup is shown so Escape works immediately
     public function focus-root() {
@@ -809,6 +811,18 @@ export component MainWindow inherits Window {
                                     root.display-current-hz = root.display-max-hz;
                                 }
                                 root.display-drr-toggled(root.display-drr-enabled);
+                            }
+                        }
+
+                        if !root.has-display-drr: CheckBox {
+                            text: "Switch to " + root.display-min-hz + "Hz on battery";
+                            checked <=> root.display-switch-on-battery;
+                            enabled: root.connected;
+                            accessible-description: !root.connected
+                                ? "Unavailable while bladehelper-daemon is offline"
+                                : "";
+                            toggled => {
+                                root.display-switch-on-battery-toggled(root.display-switch-on-battery);
                             }
                         }
                     }

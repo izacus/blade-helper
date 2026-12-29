@@ -1,5 +1,6 @@
-use bladehelper_core::{CachedHardwareProfile, DaemonConfig, HardwareCache};
+use bladehelper_core::{CachedHardwareProfile, DaemonConfig, DisplayRefreshTarget, HardwareCache};
 use bladehelper_daemon::controller::{
+    display_refresh_for_config_toggle, display_refresh_for_resume, display_refresh_for_transition,
     effective_lid_logo_mode, keyboard_action_for_resume, keyboard_action_for_transition,
     lid_logo_action_for_resume, lid_logo_action_for_transition, needs_normal_device_mode_reset,
     resolve_cached_features, resolve_cached_keyboard_effects, resolve_keyboard_effect,
@@ -715,4 +716,169 @@ fn test_display_resume_reapplies_keyboard_effect_even_without_perf_drift() {
     ctrl.handle_system_suspend();
     ctrl.handle_display_resume();
     assert!(ctrl.is_suspended());
+}
+
+#[test]
+fn test_display_refresh_for_transition_and_resume() {
+    let enabled_cfg = DaemonConfig {
+        switch_refresh_rate_on_battery: true,
+        ..DaemonConfig::default()
+    };
+
+    // Initial detection -> Min on battery, Max on AC
+    assert_eq!(
+        display_refresh_for_transition(None, PowerSource::Battery, &enabled_cfg),
+        Some(DisplayRefreshTarget::Min)
+    );
+    assert_eq!(
+        display_refresh_for_transition(None, PowerSource::UsbC(100), &enabled_cfg),
+        Some(DisplayRefreshTarget::Max)
+    );
+
+    // AC -> Battery -> Min; Battery -> AC -> Max
+    assert_eq!(
+        display_refresh_for_transition(
+            Some(PowerSource::UsbC(100)),
+            PowerSource::Battery,
+            &enabled_cfg
+        ),
+        Some(DisplayRefreshTarget::Min)
+    );
+    assert_eq!(
+        display_refresh_for_transition(
+            Some(PowerSource::Battery),
+            PowerSource::Ac(200),
+            &enabled_cfg
+        ),
+        Some(DisplayRefreshTarget::Max)
+    );
+
+    // Same-side events (Battery -> Battery, AC -> USB-C) -> no-op
+    assert_eq!(
+        display_refresh_for_transition(
+            Some(PowerSource::Battery),
+            PowerSource::Battery,
+            &enabled_cfg
+        ),
+        None
+    );
+    assert_eq!(
+        display_refresh_for_transition(
+            Some(PowerSource::UsbC(100)),
+            PowerSource::Ac(200),
+            &enabled_cfg
+        ),
+        None
+    );
+
+    // Resume reconciles to current power source
+    assert_eq!(
+        display_refresh_for_resume(PowerSource::Battery, &enabled_cfg),
+        Some(DisplayRefreshTarget::Min)
+    );
+    assert_eq!(
+        display_refresh_for_resume(PowerSource::UsbC(100), &enabled_cfg),
+        Some(DisplayRefreshTarget::Max)
+    );
+
+    // Disabled config -> never switches
+    let disabled_cfg = DaemonConfig::default();
+    assert_eq!(
+        display_refresh_for_transition(
+            Some(PowerSource::UsbC(100)),
+            PowerSource::Battery,
+            &disabled_cfg
+        ),
+        None
+    );
+    assert_eq!(
+        display_refresh_for_resume(PowerSource::Battery, &disabled_cfg),
+        None
+    );
+}
+
+#[test]
+fn test_display_refresh_for_config_toggle() {
+    // Checking on battery -> switch down to Min immediately
+    assert_eq!(
+        display_refresh_for_config_toggle(false, true, Some(PowerSource::Battery)),
+        Some(DisplayRefreshTarget::Min)
+    );
+    // Unchecking on battery -> restore Max immediately
+    assert_eq!(
+        display_refresh_for_config_toggle(true, false, Some(PowerSource::Battery)),
+        Some(DisplayRefreshTarget::Max)
+    );
+    // Toggling while on AC or unchanged -> no immediate switch
+    assert_eq!(
+        display_refresh_for_config_toggle(false, true, Some(PowerSource::Ac(200))),
+        None
+    );
+    assert_eq!(
+        display_refresh_for_config_toggle(true, false, Some(PowerSource::UsbC(100))),
+        None
+    );
+    assert_eq!(
+        display_refresh_for_config_toggle(true, true, Some(PowerSource::Battery)),
+        None
+    );
+    assert_eq!(display_refresh_for_config_toggle(false, true, None), None);
+}
+
+#[test]
+fn test_controller_display_refresh_retries_on_session_active_and_resume_control() {
+    let cfg = DaemonConfig {
+        switch_refresh_rate_on_battery: true,
+        ..DaemonConfig::default()
+    };
+    let mut ctrl = DeviceController::new_unconnected_with_display_mock(cfg, true);
+
+    // Simulate boot-on-battery switch deferred before user logon
+    ctrl.schedule_display_refresh_for_test(DisplayRefreshTarget::Min, true);
+    assert!(ctrl.has_pending_display_refresh());
+    assert_eq!(
+        ctrl.recorded_display_targets(),
+        vec![DisplayRefreshTarget::Min]
+    );
+
+    // Session logon/unlock triggers retry while active
+    ctrl.handle_session_active();
+    assert_eq!(
+        ctrl.recorded_display_targets(),
+        vec![DisplayRefreshTarget::Min, DisplayRefreshTarget::Min]
+    );
+
+    // ResumeControl when !paused also retries pending display refresh
+    let _ = ctrl.handle_request(bladehelper_core::Request::ResumeControl);
+    assert_eq!(
+        ctrl.recorded_display_targets(),
+        vec![
+            DisplayRefreshTarget::Min,
+            DisplayRefreshTarget::Min,
+            DisplayRefreshTarget::Min
+        ]
+    );
+
+    // Entering S0 suspend cancels pending display switches and suppresses retries
+    ctrl.handle_system_suspend();
+    assert!(!ctrl.has_pending_display_refresh());
+    ctrl.handle_session_active();
+    assert_eq!(ctrl.recorded_display_targets().len(), 3);
+}
+
+#[test]
+fn test_controller_one_shot_restore_does_not_leak_pending_retry() {
+    let cfg = DaemonConfig {
+        switch_refresh_rate_on_battery: false,
+        ..DaemonConfig::default()
+    };
+    let ctrl = DeviceController::new_unconnected_with_display_mock(cfg, true);
+
+    // One-shot restore (retry_on_failure = false) on uncheck / exit must never leave zombie retry
+    ctrl.schedule_display_refresh_for_test(DisplayRefreshTarget::Max, false);
+    assert!(!ctrl.has_pending_display_refresh());
+    assert_eq!(
+        ctrl.recorded_display_targets(),
+        vec![DisplayRefreshTarget::Max]
+    );
 }

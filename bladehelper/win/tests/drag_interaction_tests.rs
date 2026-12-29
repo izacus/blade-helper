@@ -416,4 +416,99 @@ mod slint_drag_tests {
             );
         });
     }
+
+    #[test]
+    fn test_display_checkbox_uses_vrr_when_supported_or_battery_switch_fallback() {
+        run_on_slint_thread(|| {
+            let ui = MainWindow::new().expect("MainWindow should instantiate headlessly");
+            ui.set_connected(true);
+            ui.set_device_name("BladeHelper — Test".into());
+            ui.set_device_subtitle("RZ09-0530 • FW 1.4.0.0 • v1.1.5".into());
+            ui.set_has_plugged_in_section(false);
+            ui.set_has_battery_section(false);
+            ui.set_has_fan_section(false);
+            ui.set_has_battery_care(false);
+            ui.set_has_display_control(true);
+            ui.set_display_min_hz(60);
+            ui.set_display_max_hz(120);
+            ui.set_display_current_hz(120);
+            ui.set_has_keyboard_section(false);
+            ui.set_has_lid_logo(false);
+
+            let drr_events: Rc<RefCell<Vec<bool>>> = Rc::new(RefCell::new(Vec::new()));
+            let battery_switch_events: Rc<RefCell<Vec<bool>>> = Rc::new(RefCell::new(Vec::new()));
+            {
+                let log = drr_events.clone();
+                ui.on_display_drr_toggled(move |enable| log.borrow_mut().push(enable));
+            }
+            {
+                let log = battery_switch_events.clone();
+                ui.on_display_switch_on_battery_toggled(move |enable| {
+                    log.borrow_mut().push(enable)
+                });
+            }
+
+            // Card layout with only Laptop Display card visible:
+            // Top padding 12 + header ~30 + spacing 9 + card padding 10 + section header ~18
+            // + spacing 7 + pill row 28 + spacing 7 = ~121px -> CheckBox sits around y=121..145 (center ~133)
+            let checkbox_pos = LogicalPosition::new(60.0, 133.0);
+
+            // 1. VRR / DRR supported -> checkbox toggles DRR (never battery refresh switch)
+            ui.set_has_display_drr(true);
+            ui.set_display_drr_enabled(false);
+            ui.window().dispatch_event(WindowEvent::PointerMoved {
+                position: checkbox_pos,
+            });
+            ui.window().dispatch_event(WindowEvent::PointerPressed {
+                position: checkbox_pos,
+                button: PointerEventButton::Left,
+            });
+            ui.window().dispatch_event(WindowEvent::PointerReleased {
+                position: checkbox_pos,
+                button: PointerEventButton::Left,
+            });
+            assert_eq!(*drr_events.borrow(), vec![true]);
+            assert!(battery_switch_events.borrow().is_empty());
+
+            // 2. VRR / DRR unavailable -> checkbox switches to "Switch to 60Hz on battery"
+            ui.set_has_display_drr(false);
+            ui.set_display_switch_on_battery(false);
+            ui.window().dispatch_event(WindowEvent::PointerMoved {
+                position: checkbox_pos,
+            });
+            ui.window().dispatch_event(WindowEvent::PointerPressed {
+                position: checkbox_pos,
+                button: PointerEventButton::Left,
+            });
+            ui.window().dispatch_event(WindowEvent::PointerReleased {
+                position: checkbox_pos,
+                button: PointerEventButton::Left,
+            });
+            assert_eq!(*drr_events.borrow(), vec![true]);
+            assert_eq!(*battery_switch_events.borrow(), vec![true]);
+
+            // 3. Unchecking toggles false
+            ui.window().dispatch_event(WindowEvent::PointerPressed {
+                position: checkbox_pos,
+                button: PointerEventButton::Left,
+            });
+            ui.window().dispatch_event(WindowEvent::PointerReleased {
+                position: checkbox_pos,
+                button: PointerEventButton::Left,
+            });
+            assert_eq!(*battery_switch_events.borrow(), vec![true, false]);
+
+            // 4. Disconnected from daemon -> battery-switch checkbox is disabled and ignores clicks
+            ui.set_connected(false);
+            ui.window().dispatch_event(WindowEvent::PointerPressed {
+                position: checkbox_pos,
+                button: PointerEventButton::Left,
+            });
+            ui.window().dispatch_event(WindowEvent::PointerReleased {
+                position: checkbox_pos,
+                button: PointerEventButton::Left,
+            });
+            assert_eq!(*battery_switch_events.borrow(), vec![true, false]);
+        });
+    }
 }

@@ -7,7 +7,7 @@ use clap::{Parser, Subcommand};
 use log::{debug, error, info, warn};
 use std::sync::{
     atomic::{AtomicBool, Ordering},
-    Arc, Mutex,
+    mpsc, Arc, Mutex,
 };
 
 #[derive(Parser)]
@@ -35,6 +35,12 @@ enum DaemonCommand {
     InstallService,
     /// Remove the bladehelper-daemon Windows Service (requires Administrator)
     UninstallService,
+    /// Internal helper run in the active console session to switch internal display refresh rate
+    #[command(hide = true)]
+    ApplyDisplayRefresh {
+        /// Target refresh rate tier: "min" (battery, e.g. 60Hz) or "max" (AC, e.g. 120Hz)
+        target: String,
+    },
 }
 
 fn init_logging(is_service: bool, verbose: bool) {
@@ -60,6 +66,21 @@ fn init_logging(is_service: bool, verbose: bool) {
 
 fn main() {
     let cli = Cli::parse();
+    if let Some(DaemonCommand::ApplyDisplayRefresh { target }) = cli.command {
+        #[cfg(windows)]
+        unsafe {
+            let _ = windows_sys::Win32::System::LibraryLoader::SetDefaultDllDirectories(
+                windows_sys::Win32::System::LibraryLoader::LOAD_LIBRARY_SEARCH_SYSTEM32,
+            );
+        }
+        let Some(parsed) = bladehelper_core::DisplayRefreshTarget::parse_arg(&target) else {
+            eprintln!("Invalid display refresh target '{}'", target);
+            std::process::exit(bladehelper_core::display::DISPLAY_HELPER_EXIT_ERROR);
+        };
+        let exit_code = bladehelper_core::display::run_display_refresh_helper(parsed);
+        std::process::exit(exit_code);
+    }
+
     init_logging(cli.service, cli.verbose);
 
     match cli.command {
@@ -93,7 +114,7 @@ fn main() {
                 std::process::exit(1);
             }
         }
-        None => {}
+        Some(DaemonCommand::ApplyDisplayRefresh { .. }) | None => {}
     }
 
     if cli.service {
@@ -116,7 +137,7 @@ fn main() {
     let shutdown = Arc::new(AtomicBool::new(false));
     #[cfg(windows)]
     install_ctrl_handler(shutdown.clone());
-    run_daemon_loop(shutdown);
+    run_daemon_loop(shutdown, None);
 }
 
 #[cfg(windows)]
@@ -144,13 +165,45 @@ fn install_ctrl_handler(shutdown: Arc<AtomicBool>) {
     }
 }
 
-pub(crate) fn run_daemon_loop(shutdown: Arc<AtomicBool>) {
+pub(crate) fn run_daemon_loop(shutdown: Arc<AtomicBool>, session_rx: Option<mpsc::Receiver<()>>) {
     if let Err(e) = DaemonConfig::ensure_restricted_dir() {
         warn!("Could not secure daemon config directory on startup: {}", e);
     }
     let config = DaemonConfig::load();
     let poll_ms = config.poll_interval_ms.max(500);
     let controller = Arc::new(Mutex::new(DeviceController::new(config)));
+
+    // Listen for Windows Service session logon/unlock/console-connect events to retry any
+    // display refresh switches that were deferred while locked or before user logon.
+    let session_thread = session_rx.map(|rx| {
+        let session_ctrl = controller.clone();
+        let session_shutdown = shutdown.clone();
+        std::thread::spawn(move || {
+            while rx.recv().is_ok() {
+                if session_shutdown.load(Ordering::Relaxed) {
+                    break;
+                }
+                // Coalesce bursty logon/unlock notifications and allow desktop activation to settle
+                let deadline = std::time::Instant::now() + std::time::Duration::from_millis(500);
+                while let Some(rem) = deadline.checked_duration_since(std::time::Instant::now()) {
+                    if rem.is_zero() {
+                        break;
+                    }
+                    match rx.recv_timeout(rem) {
+                        Ok(()) => {}
+                        Err(mpsc::RecvTimeoutError::Timeout) => break,
+                        Err(mpsc::RecvTimeoutError::Disconnected) => return,
+                    }
+                }
+                if session_shutdown.load(Ordering::Relaxed) {
+                    break;
+                }
+                if let Ok(mut ctrl) = session_ctrl.lock() {
+                    ctrl.handle_session_active();
+                }
+            }
+        })
+    });
 
     // Event-driven power-source & suspend/hibernate monitor (zero idle USB polling on Windows)
     let poll_ctrl = controller.clone();
@@ -190,6 +243,18 @@ pub(crate) fn run_daemon_loop(shutdown: Arc<AtomicBool>) {
             power_monitor.stop();
             return;
         }
+    };
+
+    #[cfg(windows)]
+    let daemon_session_id = {
+        let mut sid: u32 = 0;
+        unsafe {
+            let _ = windows_sys::Win32::System::RemoteDesktop::ProcessIdToSessionId(
+                windows_sys::Win32::System::Threading::GetCurrentProcessId(),
+                &mut sid,
+            );
+        }
+        sid
     };
 
     struct ActiveIpcGuard(Arc<std::sync::atomic::AtomicUsize>);
@@ -244,6 +309,46 @@ pub(crate) fn run_daemon_loop(shutdown: Arc<AtomicBool>) {
                         continue;
                     }
                 }
+                #[cfg(windows)]
+                {
+                    let active_console = unsafe {
+                        windows_sys::Win32::System::RemoteDesktop::WTSGetActiveConsoleSessionId()
+                    };
+                    match ipc::peer_session_id(&stream) {
+                        Ok(client_sid)
+                            if ipc::is_authorized_client_session(
+                                daemon_session_id,
+                                client_sid,
+                                active_console,
+                            ) => {}
+                        Ok(client_sid) => {
+                            if last_reject_log.elapsed() >= std::time::Duration::from_secs(5) {
+                                warn!(
+                                    "Rejected cross-session IPC client (client_session={}, active_console={}; suppressed {} prior warnings)",
+                                    client_sid, active_console, suppressed_rejects
+                                );
+                                last_reject_log = std::time::Instant::now();
+                                suppressed_rejects = 0;
+                            } else {
+                                suppressed_rejects += 1;
+                            }
+                            continue;
+                        }
+                        Err(e) => {
+                            if last_reject_log.elapsed() >= std::time::Duration::from_secs(5) {
+                                warn!(
+                                    "Rejected IPC client (could not verify peer session): {} (suppressed {} prior warnings)",
+                                    e, suppressed_rejects
+                                );
+                                last_reject_log = std::time::Instant::now();
+                                suppressed_rejects = 0;
+                            } else {
+                                suppressed_rejects += 1;
+                            }
+                            continue;
+                        }
+                    }
+                }
                 if active_ipc.load(Ordering::Relaxed) >= MAX_CONCURRENT_IPC {
                     warn!("Dropping IPC connection: too many concurrent clients");
                     continue;
@@ -253,11 +358,17 @@ pub(crate) fn run_daemon_loop(shutdown: Arc<AtomicBool>) {
                 let ctrl = controller.clone();
                 std::thread::spawn(move || {
                     let _guard = active_guard;
-                    if let Err(e) = ipc::handle_connection(stream, |req| match ctrl.lock() {
-                        Ok(mut c) => c.handle_request(req),
-                        Err(_) => bladehelper_core::Response::Error {
-                            message: "Daemon lock poisoned".to_string(),
-                        },
+                    if let Err(e) = ipc::handle_connection(stream, |req| {
+                        // Answer Ping without locking controller so shutdown wakeups and health checks never stall
+                        if matches!(req, bladehelper_core::Request::Ping) {
+                            return bladehelper_core::Response::Pong;
+                        }
+                        match ctrl.lock() {
+                            Ok(mut c) => c.handle_request(req),
+                            Err(_) => bladehelper_core::Response::Error {
+                                message: "Daemon lock poisoned".to_string(),
+                            },
+                        }
                     }) {
                         if ipc::is_client_disconnect(&e) {
                             debug!("IPC client disconnected before response completed: {}", e);
@@ -276,6 +387,9 @@ pub(crate) fn run_daemon_loop(shutdown: Arc<AtomicBool>) {
 
     shutdown.store(true, Ordering::SeqCst);
     power_monitor.stop();
+    if let Some(handle) = session_thread {
+        drop(handle);
+    }
 
     // Gracefully restore descriptor exit mode on daemon/service shutdown (matching tray Exit)
     if let Ok(mut ctrl) = controller.lock() {

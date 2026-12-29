@@ -1,6 +1,6 @@
 [package]
 name = "bladehelper-daemon"
-version = "1.1.5"
+version = "1.2.0"
 edition = "2021"
 description = "Persistent background daemon for Razer laptop power profile switching and IPC control"
 license = "MIT"
@@ -17,10 +17,15 @@ bladehelper-core = { path = "../core" }
 windows-service = "0.8"
 windows-sys = { version = "0.101", features = [
     "Win32_Foundation",
+    "Win32_Security",
     "Win32_System_Console",
     "Win32_System_EventLog",
+    "Win32_System_LibraryLoader",
     "Win32_System_Power",
+    "Win32_System_RemoteDesktop",
+    "Win32_System_SystemInformation",
     "Win32_System_SystemServices",
+    "Win32_System_Threading",
     "Win32_UI_WindowsAndMessaging",
 ] }
 

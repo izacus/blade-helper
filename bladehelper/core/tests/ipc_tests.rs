@@ -1,6 +1,6 @@
 use bladehelper_core::ipc::{
-    bind_listener, handle_connection, is_authorized_client_exe, is_client_disconnect, send_request,
-    IpcError,
+    bind_listener, handle_connection, is_authorized_client_exe, is_authorized_client_session,
+    is_client_disconnect, send_request, IpcError,
 };
 use bladehelper_core::{Request, Response};
 use std::path::Path;
@@ -127,4 +127,22 @@ fn test_is_client_disconnect() {
         let access_denied = IpcError::Io(std::io::Error::from_raw_os_error(5));
         assert!(!is_client_disconnect(&access_denied));
     }
+}
+
+#[test]
+fn test_is_authorized_client_session() {
+    // Session 0 self-ping (daemon shutdown wakeup) -> allowed
+    assert!(is_authorized_client_session(0, 0, 1));
+    assert!(is_authorized_client_session(0, 0, 0xFFFF_FFFF));
+    // Active physical console session connecting to Session 0 service -> allowed
+    assert!(is_authorized_client_session(0, 1, 1));
+    assert!(is_authorized_client_session(0, 2, 2));
+    // Foreground daemon in Session 1 talking to client in Session 1 -> allowed
+    assert!(is_authorized_client_session(1, 1, 1));
+    // Cross-session RDP or switched-out user (session 2) while session 1 is active console -> rejected
+    assert!(!is_authorized_client_session(0, 2, 1));
+    assert!(!is_authorized_client_session(0, 3, 1));
+    // No active console session -> non-daemon sessions rejected
+    assert!(!is_authorized_client_session(0, 1, 0xFFFF_FFFF));
+    assert!(!is_authorized_client_session(0, 1, 0));
 }

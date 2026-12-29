@@ -11,6 +11,7 @@ fn test_daemon_config_toml_roundtrip() {
         poll_interval_ms: 1500,
         disable_lid_logo_on_battery: true,
         saved_lid_logo_mode: Some(LogoMode::Breathing),
+        switch_refresh_rate_on_battery: true,
         ac_keyboard_color: Some("#44d62c".to_string()),
         battery_keyboard_color: Some("#ff8800".to_string()),
         ac_keyboard_brightness: Some(200),
@@ -36,6 +37,7 @@ fn test_daemon_config_defaults_from_empty() {
     assert_eq!(parsed.battery_perf_mode, PerfMode::BatterySaver);
     assert!(!parsed.disable_lid_logo_on_battery);
     assert_eq!(parsed.saved_lid_logo_mode, None);
+    assert!(!parsed.switch_refresh_rate_on_battery);
 }
 
 #[test]

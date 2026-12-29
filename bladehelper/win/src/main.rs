@@ -69,6 +69,9 @@ mod app {
 
     /// Set to true when the user manually drags the flyout; reset to false when re-opened from tray.
     static USER_DRAGGED: AtomicBool = AtomicBool::new(false);
+    /// Set to true while the native Win32 caption-drag modal loop is active so background
+    /// telemetry timers never snap the flyout back mid-drag.
+    static IS_DRAGGING: AtomicBool = AtomicBool::new(false);
     /// Set to true while a native Win32 modal dialog (e.g. Color Picker) is open so focus-loss
     /// auto-hide never dismisses the popup out from under the dialog.
     static MODAL_DIALOG_OPEN: AtomicBool = AtomicBool::new(false);
@@ -79,6 +82,12 @@ mod app {
     /// Monotonic generation incremented on every user-initiated keyboard effect mutation so
     /// stale 2.5s `GetStatus` responses never snap UI controls back mid-edit.
     static KBD_MUTATION_GEN: AtomicU64 = AtomicU64::new(0);
+    /// Monotonic generation incremented on every user-initiated `UpdateConfig` mutation so
+    /// in-flight `GetStatus` polls never snap checkboxes/profiles back or cause clobbering.
+    static CONFIG_MUTATION_GEN: AtomicU64 = AtomicU64::new(0);
+    /// Monotonic generation incremented on every user-initiated display mutation so stale
+    /// `QueryDisplay` polls never bounce refresh-rate pills or checkboxes.
+    static DISPLAY_MUTATION_GEN: AtomicU64 = AtomicU64::new(0);
     /// Incremented whenever the popup hides or Dynamic Lighting turns on so an in-flight
     /// Color Picker closing with OK is ignored cleanly.
     static PICKER_CANCEL_SEQ: AtomicU64 = AtomicU64::new(0);
@@ -487,15 +496,17 @@ mod app {
                     let current_dpi = GetDpiForWindow(hwnd);
                     let (x, y) =
                         compute_flyout_position(work_area, win_w, win_h, current_dpi, target_dpi);
-                    SetWindowPos(
-                        hwnd,
-                        std::ptr::null_mut(),
-                        x,
-                        y,
-                        0,
-                        0,
-                        SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
-                    );
+                    if x != win_rect.left || y != win_rect.top {
+                        SetWindowPos(
+                            hwnd,
+                            std::ptr::null_mut(),
+                            x,
+                            y,
+                            0,
+                            0,
+                            SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
+                        );
+                    }
                 }
             }
             if focus {
@@ -548,6 +559,9 @@ mod app {
     /// Repositions the window after a layout/state update: preserves user-dragged placement
     /// (clamping only on overflow) or keeps it anchored at the bottom-right corner.
     fn reposition_after_layout() {
+        if IS_DRAGGING.load(Ordering::Acquire) {
+            return;
+        }
         if USER_DRAGGED.load(Ordering::Relaxed) {
             clamp_window_to_work_area();
         } else {
@@ -751,6 +765,7 @@ mod app {
         bat: &BatteryTelemetry,
         dl_enabled: bool,
         apply_kbd_effect_state: bool,
+        apply_config_state: bool,
     ) {
         set_tray_tooltip(&format_tray_tooltip(snap.perf_mode, snap.power_source));
         ui.set_connected(true);
@@ -828,18 +843,21 @@ mod app {
         }
         ui.set_max_fan_speed(snap.max_fan_speed == Some(MaxFanSpeedMode::Enable));
 
-        ui.set_auto_switch_power(snap.config.auto_switch_power_profile);
-        ui.set_ac_profile_index(perf_mode_to_ac_index(snap.config.ac_perf_mode));
-        let effective_bat_pref = if snap
-            .supported_perf_modes
-            .contains(&snap.config.battery_perf_mode)
-        {
-            snap.config.battery_perf_mode
-        } else {
-            snap.exit_perf_mode_battery
-        };
-        ui.set_battery_profile_index(perf_mode_to_battery_index(effective_bat_pref));
-        ui.set_disable_lid_logo_on_battery(snap.config.disable_lid_logo_on_battery);
+        if apply_config_state {
+            ui.set_auto_switch_power(snap.config.auto_switch_power_profile);
+            ui.set_ac_profile_index(perf_mode_to_ac_index(snap.config.ac_perf_mode));
+            let effective_bat_pref = if snap
+                .supported_perf_modes
+                .contains(&snap.config.battery_perf_mode)
+            {
+                snap.config.battery_perf_mode
+            } else {
+                snap.exit_perf_mode_battery
+            };
+            ui.set_battery_profile_index(perf_mode_to_battery_index(effective_bat_pref));
+            ui.set_disable_lid_logo_on_battery(snap.config.disable_lid_logo_on_battery);
+            ui.set_display_switch_on_battery(snap.config.switch_refresh_rate_on_battery);
+        }
 
         if let Some(care) = snap.battery_care {
             ui.set_battery_care_enabled(care.enabled);
@@ -941,10 +959,22 @@ mod app {
     }
 
     enum WorkerCmd {
-        Ipc { request: Request, kbd_gen: u64 },
-        QueryDisplay,
-        SetDisplayHz { hz: u32 },
-        SetDisplayDrr { enable: bool },
+        Ipc {
+            request: Request,
+            kbd_gen: u64,
+            config_gen: u64,
+        },
+        QueryDisplay {
+            display_gen: u64,
+        },
+        SetDisplayHz {
+            hz: u32,
+            display_gen: u64,
+        },
+        SetDisplayDrr {
+            enable: bool,
+            display_gen: u64,
+        },
     }
 
     static WORKER_TX: OnceLock<mpsc::Sender<WorkerCmd>> = OnceLock::new();
@@ -955,7 +985,11 @@ mod app {
             std::thread::spawn(move || {
                 while let Ok(cmd) = rx.recv() {
                     match cmd {
-                        WorkerCmd::Ipc { request, kbd_gen } => {
+                        WorkerCmd::Ipc {
+                            request,
+                            kbd_gen,
+                            config_gen,
+                        } => {
                             let is_status_poll = matches!(request, Request::GetStatus);
                             let is_probe = matches!(request, Request::ProbeKeyboardEffects);
                             let res = ipc::send_default_request(&request);
@@ -999,8 +1033,12 @@ mod app {
                                     });
                                     let apply_kbd =
                                         kbd_gen >= KBD_MUTATION_GEN.load(Ordering::Acquire);
+                                    let apply_cfg =
+                                        config_gen >= CONFIG_MUTATION_GEN.load(Ordering::Acquire);
                                     with_active_window(|w| {
-                                        apply_snapshot(w, &snapshot, &bat, dl_enabled, apply_kbd);
+                                        apply_snapshot(
+                                            w, &snapshot, &bat, dl_enabled, apply_kbd, apply_cfg,
+                                        );
                                         if w.window().is_visible() {
                                             apply_monitor_bounds(w, false);
                                             Timer::single_shot(Duration::from_millis(20), || {
@@ -1053,13 +1091,28 @@ mod app {
                                 }
                             });
                         }
-                        WorkerCmd::QueryDisplay => {
+                        WorkerCmd::QueryDisplay { display_gen } => {
                             let disp = query_internal_display();
                             let _ = slint::invoke_from_event_loop(move || {
-                                CACHED_DISPLAY.with(|slot| *slot.borrow_mut() = Some(disp.clone()));
+                                if display_gen < DISPLAY_MUTATION_GEN.load(Ordering::Acquire) {
+                                    return;
+                                }
+                                let (changed, layout_changed) = CACHED_DISPLAY.with(|slot| {
+                                    let mut guard = slot.borrow_mut();
+                                    let changed = guard.as_ref() != Some(&disp);
+                                    let layout_changed = guard.as_ref().is_none_or(|prev| {
+                                        prev.available != disp.available
+                                            || prev.drr_supported != disp.drr_supported
+                                    });
+                                    *guard = Some(disp.clone());
+                                    (changed, layout_changed)
+                                });
+                                if !changed {
+                                    return;
+                                }
                                 with_active_window(|w| {
                                     apply_display_state_value(w, &disp);
-                                    if w.window().is_visible() {
+                                    if layout_changed && w.window().is_visible() {
                                         apply_monitor_bounds(w, false);
                                         Timer::single_shot(Duration::from_millis(20), || {
                                             reposition_after_layout();
@@ -1068,29 +1121,42 @@ mod app {
                                 });
                             });
                         }
-                        WorkerCmd::SetDisplayHz { hz } => {
+                        WorkerCmd::SetDisplayHz { hz, display_gen } => {
                             let err = set_internal_refresh_rate(hz).err();
                             let disp = query_internal_display();
                             let _ = slint::invoke_from_event_loop(move || {
+                                if display_gen < DISPLAY_MUTATION_GEN.load(Ordering::Acquire) {
+                                    return;
+                                }
                                 CACHED_DISPLAY.with(|slot| *slot.borrow_mut() = Some(disp.clone()));
                                 with_active_window(|w| {
                                     if let Some(ref e) = err {
                                         warn!("Failed to set display refresh rate: {}", e);
-                                        w.set_status_message(SharedString::from(e.as_str()));
+                                        if w.get_connected() {
+                                            w.set_status_message(SharedString::from(e.as_str()));
+                                        }
                                     }
                                     apply_display_state_value(w, &disp);
                                 });
                             });
                         }
-                        WorkerCmd::SetDisplayDrr { enable } => {
+                        WorkerCmd::SetDisplayDrr {
+                            enable,
+                            display_gen,
+                        } => {
                             let err = set_internal_drr(enable).err();
                             let disp = query_internal_display();
                             let _ = slint::invoke_from_event_loop(move || {
+                                if display_gen < DISPLAY_MUTATION_GEN.load(Ordering::Acquire) {
+                                    return;
+                                }
                                 CACHED_DISPLAY.with(|slot| *slot.borrow_mut() = Some(disp.clone()));
                                 with_active_window(|w| {
                                     if let Some(ref e) = err {
                                         warn!("Failed to toggle dynamic refresh rate: {}", e);
-                                        w.set_status_message(SharedString::from(e.as_str()));
+                                        if w.get_connected() {
+                                            w.set_status_message(SharedString::from(e.as_str()));
+                                        }
                                     }
                                     apply_display_state_value(w, &disp);
                                 });
@@ -1104,7 +1170,8 @@ mod app {
     }
 
     fn apply_display_state() {
-        let _ = worker_tx().send(WorkerCmd::QueryDisplay);
+        let display_gen = DISPLAY_MUTATION_GEN.load(Ordering::Acquire);
+        let _ = worker_tx().send(WorkerCmd::QueryDisplay { display_gen });
     }
 
     fn send_and_update(request: Request) {
@@ -1116,16 +1183,38 @@ mod app {
         } else {
             KBD_MUTATION_GEN.load(Ordering::Acquire)
         };
-        let _ = worker_tx().send(WorkerCmd::Ipc { request, kbd_gen });
+        let config_gen = if matches!(request, Request::UpdateConfig { .. }) {
+            CONFIG_MUTATION_GEN.fetch_add(1, Ordering::AcqRel) + 1
+        } else {
+            CONFIG_MUTATION_GEN.load(Ordering::Acquire)
+        };
+        let _ = worker_tx().send(WorkerCmd::Ipc {
+            request,
+            kbd_gen,
+            config_gen,
+        });
     }
 
+    /// Builds a base `DaemonConfig` for UI-initiated `UpdateConfig` requests, clearing
+    /// daemon-managed / optional TOML-only fields so a stale `CACHED_SNAPSHOT` can never
+    /// overwrite newer keyboard effects or saved lid logo state on the daemon.
     fn base_daemon_config() -> DaemonConfig {
-        CACHED_SNAPSHOT.with(|slot| {
+        let mut cfg = CACHED_SNAPSHOT.with(|slot| {
             slot.borrow()
                 .as_ref()
                 .map(|(snap, _, _)| snap.config.clone())
                 .unwrap_or_default()
-        })
+        });
+        cfg.saved_lid_logo_mode = None;
+        cfg.ac_keyboard_color = None;
+        cfg.battery_keyboard_color = None;
+        cfg.ac_keyboard_brightness = None;
+        cfg.battery_keyboard_brightness = None;
+        cfg.keyboard_effect = None;
+        cfg.ac_keyboard_effect = None;
+        cfg.battery_keyboard_effect = None;
+        cfg.mode_keyboard_effects.clear();
+        cfg
     }
 
     /// Attaches all UI callbacks to a freshly created `MainWindow`.
@@ -1162,7 +1251,9 @@ mod app {
                     w.window()
                         .dispatch_event(slint::platform::WindowEvent::PointerExited);
 
+                    IS_DRAGGING.store(true, Ordering::Release);
                     let moved = begin_native_window_drag();
+                    IS_DRAGGING.store(false, Ordering::Release);
                     if moved {
                         USER_DRAGGED.store(true, Ordering::Relaxed);
                     }
@@ -1259,6 +1350,7 @@ mod app {
                     config.ac_perf_mode = ac_index_to_perf_mode(ac_idx);
                     config.battery_perf_mode = battery_index_to_perf_mode(bat_idx);
                     config.disable_lid_logo_on_battery = w.get_disable_lid_logo_on_battery();
+                    config.switch_refresh_rate_on_battery = w.get_display_switch_on_battery();
                     send_and_update(Request::UpdateConfig { config });
                 }
             });
@@ -1514,6 +1606,7 @@ mod app {
                     config.battery_perf_mode =
                         battery_index_to_perf_mode(w.get_battery_profile_index());
                     config.disable_lid_logo_on_battery = disable;
+                    config.switch_refresh_rate_on_battery = w.get_display_switch_on_battery();
                     send_and_update(Request::UpdateConfig { config });
                 }
             });
@@ -1539,11 +1632,40 @@ mod app {
             });
         }
         ui.on_display_refresh_rate_selected(|hz| {
-            let _ = worker_tx().send(WorkerCmd::SetDisplayHz { hz: hz as u32 });
+            let display_gen = DISPLAY_MUTATION_GEN.fetch_add(1, Ordering::AcqRel) + 1;
+            let _ = worker_tx().send(WorkerCmd::SetDisplayHz {
+                hz: hz as u32,
+                display_gen,
+            });
         });
         ui.on_display_drr_toggled(|enable| {
-            let _ = worker_tx().send(WorkerCmd::SetDisplayDrr { enable });
+            let display_gen = DISPLAY_MUTATION_GEN.fetch_add(1, Ordering::AcqRel) + 1;
+            let _ = worker_tx().send(WorkerCmd::SetDisplayDrr {
+                enable,
+                display_gen,
+            });
         });
+        {
+            let weak = ui.as_weak();
+            ui.on_display_switch_on_battery_toggled(move |enable| {
+                if let Some(w) = weak.upgrade() {
+                    let mut config = base_daemon_config();
+                    config.auto_switch_power_profile = w.get_auto_switch_power();
+                    config.ac_perf_mode = ac_index_to_perf_mode(w.get_ac_profile_index());
+                    config.battery_perf_mode =
+                        battery_index_to_perf_mode(w.get_battery_profile_index());
+                    config.disable_lid_logo_on_battery = w.get_disable_lid_logo_on_battery();
+                    config.switch_refresh_rate_on_battery = enable;
+                    DISPLAY_MUTATION_GEN.fetch_add(1, Ordering::AcqRel);
+                    send_and_update(Request::UpdateConfig { config });
+                    apply_display_state();
+                    // Re-query shortly after async daemon display worker completes on battery
+                    Timer::single_shot(Duration::from_millis(600), || {
+                        apply_display_state();
+                    });
+                }
+            });
+        }
     }
 
     pub fn run() -> Result<(), Box<dyn std::error::Error>> {
@@ -1656,7 +1778,7 @@ mod app {
                     // Pre-populate immediately from last cached telemetry (no blank flash)
                     CACHED_SNAPSHOT.with(|slot| {
                         if let Some((ref snap, ref bat, dl_enabled)) = *slot.borrow() {
-                            apply_snapshot(&ui, snap, bat, dl_enabled, true);
+                            apply_snapshot(&ui, snap, bat, dl_enabled, true, true);
                         }
                     });
                     CACHED_DISPLAY.with(|slot| {
@@ -1756,6 +1878,7 @@ mod app {
                     });
                     if visible {
                         send_and_update(Request::GetStatus);
+                        apply_display_state();
                     }
                 });
             })
@@ -1767,9 +1890,10 @@ mod app {
         let show_startup = show_popup.clone();
         Timer::single_shot(Duration::from_millis(10), move || {
             send_and_update(Request::ResumeControl);
-            apply_display_state();
             if !start_minimized {
                 show_startup();
+            } else {
+                apply_display_state();
             }
         });
 

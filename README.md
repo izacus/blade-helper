@@ -61,10 +61,10 @@ The MSI installs BladeHelper to `C:\Program Files\BladeHelper\`, registers and s
 - **Decoupled Plugged-In & On-Battery Profiles**: configure AC (`Silent`, `Balanced`, `Performance`, `Custom` with CPU/GPU boost) and Battery (`Battery Saver`, `Battery Balanced`) modes independently without forcing invalid EC states
 - **Fan Control**: Auto, Manual RPM (per-device EC limits), and Max Fan (in Custom mode)
 - **Battery Charge Limit**: Fluent slider whose accent-colored track shows live battery charge % while the thumb sets the 50–80% / Off (100%) limit, plus a `Once: 100%` top-up button, battery health readout (`%` remaining capacity and full/design Wh), and live charging/draining wattage readout
-- **Laptop Display**: switch between 60Hz and max refresh rate (e.g. 120Hz) and toggle Windows 11 Dynamic Refresh Rate (DRR) on supported internal panels
+- **Laptop Display**: switch between 60Hz and max refresh rate (e.g. 120Hz / 240Hz), toggle Windows 11 Dynamic Refresh Rate (DRR/VRR) on supported panels, or automatically *"Switch to 60Hz on battery"* via the background daemon when Windows DRR is unavailable
 - **Keyboard & Lighting**: backlight brightness, Top Row (`F1–F12` vs `Media`) switch, hardware keyboard RGB effects (`Static`, `Breathing`, `Spectrum`, `Wave`, `Reactive`, `Starlight`) with native Windows Color Picker (automatically disabled when Windows 11 Dynamic Lighting is active), shortcut to Windows Dynamic Lighting, Lid Logo control (`Off`, `Static`, `Breathing`), and *"Disable lid logo on battery"* with automatic restore on AC
 - **Native Windows 11 Look & Feel**: automatic Light/Dark mode + Windows accent color, draggable flyout with Per-Monitor V2 DPI scaling (100%–300%), rounded corners, capability-gated sections, full keyboard navigation & UIA accessibility, single-instance guard
-- **Secured Windows Service**: runs as `LocalSystem` with machine-wide config in `%ProgramData%\bladehelper\daemon.toml` (protected `SYSTEM` + `Administrators` ACL) and a hardened Medium-IL named pipe verifying `bladehelper.exe` peer processes
+- **Secured Windows Service**: runs as `LocalSystem` with machine-wide config in `%ProgramData%\bladehelper\daemon.toml` (protected `SYSTEM` + `Administrators` ACL) and a hardened Medium-IL named pipe verifying both `bladehelper.exe` peer processes and active console session identity
 
 See [bladehelper/win/REQUIREMENTS.md](bladehelper/win/REQUIREMENTS.md) for the full specification.
 

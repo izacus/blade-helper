@@ -1,6 +1,7 @@
+use crate::display_switch::DisplaySwitchWorker;
 use bladehelper_core::{
     is_dynamic_lighting_enabled_for_pid, CachedHardwareProfile, DaemonConfig, DeviceSnapshot,
-    HardwareCache, Request, Response,
+    DisplayRefreshTarget, HardwareCache, Request, Response,
 };
 use librazer::command;
 use librazer::device::Device;
@@ -170,6 +171,67 @@ pub fn lid_logo_action_for_resume(
             next_saved_mode: None,
         })
     }
+}
+
+/// Computes the target display refresh tier on an AC ↔ Battery transition when
+/// `config.switch_refresh_rate_on_battery` is enabled.
+///
+/// Only triggers on an actual AC ↔ Battery transition (or initial detection), leaving
+/// same-side power changes (e.g. AC ↔ USB-C) untouched.
+pub fn display_refresh_for_transition(
+    previous: Option<PowerSource>,
+    current: PowerSource,
+    config: &DaemonConfig,
+) -> Option<DisplayRefreshTarget> {
+    if !config.switch_refresh_rate_on_battery {
+        return None;
+    }
+    let was_battery = previous.map(|p| p == PowerSource::Battery);
+    let is_battery = current == PowerSource::Battery;
+    if was_battery == Some(is_battery) {
+        return None;
+    }
+    Some(if is_battery {
+        DisplayRefreshTarget::Min
+    } else {
+        DisplayRefreshTarget::Max
+    })
+}
+
+/// Computes the target display refresh tier to reconcile on startup or system resume
+/// when `config.switch_refresh_rate_on_battery` is enabled.
+pub fn display_refresh_for_resume(
+    current: PowerSource,
+    config: &DaemonConfig,
+) -> Option<DisplayRefreshTarget> {
+    if !config.switch_refresh_rate_on_battery {
+        return None;
+    }
+    Some(if current == PowerSource::Battery {
+        DisplayRefreshTarget::Min
+    } else {
+        DisplayRefreshTarget::Max
+    })
+}
+
+/// Computes the immediate display refresh action when `switch_refresh_rate_on_battery`
+/// is toggled in `UpdateConfig`:
+/// - Newly enabled while on battery → immediately switch down to `Min` (e.g. 60Hz).
+/// - Newly disabled while on battery → immediately restore `Max` (e.g. 120Hz).
+/// - Unchanged or currently on AC → no immediate forced switch.
+pub fn display_refresh_for_config_toggle(
+    was_enabled: bool,
+    now_enabled: bool,
+    power_source: Option<PowerSource>,
+) -> Option<DisplayRefreshTarget> {
+    if was_enabled == now_enabled || power_source != Some(PowerSource::Battery) {
+        return None;
+    }
+    Some(if now_enabled {
+        DisplayRefreshTarget::Min
+    } else {
+        DisplayRefreshTarget::Max
+    })
 }
 
 /// Action to take for keyboard RGB effect and/or backlight brightness on a power-source
@@ -403,6 +465,7 @@ pub struct DeviceController {
     firmware: Option<String>,
     fan_rpm_range: (u16, u16),
     last_power_source: Option<PowerSource>,
+    display_worker: DisplaySwitchWorker,
     paused: bool,
     suspended: bool,
     hardware_cache: HardwareCache,
@@ -420,6 +483,7 @@ impl DeviceController {
             firmware: None,
             fan_rpm_range: (2000, 5000),
             last_power_source: None,
+            display_worker: DisplaySwitchWorker::start(),
             paused: false,
             suspended: false,
             hardware_cache: HardwareCache::load(),
@@ -432,6 +496,12 @@ impl DeviceController {
 
     /// Creates a controller without probing hardware (for unit testing state transitions).
     pub fn new_unconnected(config: DaemonConfig) -> Self {
+        Self::new_unconnected_with_display_mock(config, false)
+    }
+
+    /// Creates an unconnected controller with a configurable mock display worker
+    /// (for unit testing deferred/retry display refresh state machines).
+    pub fn new_unconnected_with_display_mock(config: DaemonConfig, mock_defer: bool) -> Self {
         Self {
             device: None,
             model_override: None,
@@ -441,11 +511,36 @@ impl DeviceController {
             firmware: None,
             fan_rpm_range: (2000, 5000),
             last_power_source: None,
+            display_worker: DisplaySwitchWorker::new_mock(mock_defer),
             paused: false,
             suspended: false,
             hardware_cache: HardwareCache::default(),
             config,
         }
+    }
+
+    /// Returns `true` if a deferred/failed display refresh switch is waiting for retry.
+    pub fn has_pending_display_refresh(&self) -> bool {
+        self.display_worker.has_pending_retry()
+    }
+
+    /// Returns the display refresh targets scheduled in test mock mode.
+    pub fn recorded_display_targets(&self) -> Vec<DisplayRefreshTarget> {
+        self.display_worker.recorded_targets()
+    }
+
+    /// Seeds `last_power_source` in unit tests without touching USB hardware.
+    pub fn set_last_power_source_for_test(&mut self, power_source: Option<PowerSource>) {
+        self.last_power_source = power_source;
+    }
+
+    /// Schedules a display refresh target on the worker in unit tests.
+    pub fn schedule_display_refresh_for_test(
+        &self,
+        target: DisplayRefreshTarget,
+        retry_on_failure: bool,
+    ) {
+        self.display_worker.schedule(target, retry_on_failure);
     }
 
     /// Returns `true` when the daemon has backed off into inert standby mode (after UI Exit).
@@ -475,6 +570,7 @@ impl DeviceController {
     /// Marks the controller as paused/inert and releases any open USB HID device handle.
     pub fn enter_paused_mode(&mut self) {
         self.paused = true;
+        self.display_worker.clear_retries();
         self.drop_device();
     }
 
@@ -762,7 +858,23 @@ impl DeviceController {
         if let Some(action) = kbd_action {
             self.apply_keyboard_action(action, "power transition");
         }
+        if let Some(target) =
+            display_refresh_for_transition(self.last_power_source, current, &self.config)
+        {
+            self.display_worker.schedule(target, true);
+        } else if self.config.switch_refresh_rate_on_battery {
+            self.display_worker.retry_if_needed();
+        }
         self.last_power_source = Some(current);
+    }
+
+    /// Retries any deferred display refresh switch when an interactive Windows session
+    /// logs on, unlocks, or reconnects to the physical console.
+    pub fn handle_session_active(&mut self) {
+        if self.is_inert() || !self.config.switch_refresh_rate_on_battery {
+            return;
+        }
+        self.display_worker.retry_if_needed();
     }
 
     fn apply_keyboard_action(&mut self, action: KeyboardLightingAction, context: &str) {
@@ -938,6 +1050,9 @@ impl DeviceController {
         if let Some(action) = keyboard_action_for_resume(current, active_perf, &self.config) {
             self.apply_keyboard_action(action, reason);
         }
+        if let Some(target) = display_refresh_for_resume(current, &self.config) {
+            self.display_worker.schedule(target, true);
+        }
         self.last_power_source = Some(current);
     }
 
@@ -947,6 +1062,7 @@ impl DeviceController {
     pub fn handle_system_suspend(&mut self) {
         info!("System entering sleep/S0 standby; releasing USB HID handle and going inert");
         self.suspended = true;
+        self.display_worker.cancel();
         self.drop_device();
     }
 
@@ -1073,6 +1189,13 @@ impl DeviceController {
         if let Some(action) = keyboard_action_for_resume(current, active_perf, &self.config) {
             self.apply_keyboard_action(action, "display resume");
         }
+        if let Some(target) =
+            display_refresh_for_transition(self.last_power_source, current, &self.config)
+        {
+            self.display_worker.schedule(target, true);
+        } else if self.config.switch_refresh_rate_on_battery {
+            self.display_worker.retry_if_needed();
+        }
         self.last_power_source = Some(current);
     }
 
@@ -1093,6 +1216,11 @@ impl DeviceController {
             .ok()
             .or(self.last_power_source)
             == Some(PowerSource::Battery);
+        if self.config.switch_refresh_rate_on_battery && on_battery {
+            // One-shot restore to Max Hz on exit so Windows isn't left downclocked after BladeHelper exits
+            self.display_worker
+                .schedule(DisplayRefreshTarget::Max, false);
+        }
         let mode = dev.info.exit_perf_mode(on_battery);
         info!(
             "Restoring descriptor exit mode {:?} (on_battery={})",
@@ -1161,9 +1289,6 @@ impl DeviceController {
             self.drop_device();
             return Err("Lost connection to Razer laptop EC".to_string());
         }
-        if let Some(ps) = power_source {
-            self.last_power_source = Some(ps);
-        }
         let logo_mode = effective_lid_logo_mode(ec_logo_mode, power_source, &self.config);
         let keyboard_effect = resolve_keyboard_effect(
             power_source.unwrap_or(PowerSource::Ac(200)),
@@ -1225,6 +1350,9 @@ impl DeviceController {
             if self.resume_from_paused() {
                 info!("BladeHelper UI started; re-enabling daemon control");
                 self.reconcile_state("ui resume");
+            } else if !self.is_inert() && self.config.switch_refresh_rate_on_battery {
+                // Retry any display refresh deferred at boot before user logon
+                self.display_worker.retry_if_needed();
             }
             return match self.read_snapshot() {
                 Ok(snapshot) => Response::Status {
@@ -1247,6 +1375,7 @@ impl DeviceController {
 
         if let Request::UpdateConfig { mut config } = request {
             let was_disable_lid = self.config.disable_lid_logo_on_battery;
+            let was_switch_refresh = self.config.switch_refresh_rate_on_battery;
             // Preserve daemon-managed / optional TOML-only fields unless explicitly provided
             if config.saved_lid_logo_mode.is_none() {
                 config.saved_lid_logo_mode = self.config.saved_lid_logo_mode;
@@ -1277,13 +1406,17 @@ impl DeviceController {
             }
             self.config = config;
 
+            if was_switch_refresh && !self.config.switch_refresh_rate_on_battery {
+                self.display_worker.cancel();
+            }
+
+            let mut live_ps = None;
             if self.try_connect() {
                 let dev = self.device.as_ref().unwrap();
+                live_ps = command::get_power_source(dev).ok();
+                let effective_ps = live_ps.or(self.last_power_source);
                 if self.supports(dev, "lid-logo") {
-                    let on_battery = command::get_power_source(dev)
-                        .ok()
-                        .or(self.last_power_source)
-                        == Some(PowerSource::Battery);
+                    let on_battery = effective_ps == Some(PowerSource::Battery);
 
                     if !was_disable_lid && self.config.disable_lid_logo_on_battery && on_battery {
                         // Just enabled while already on battery: save current mode & turn off
@@ -1314,18 +1447,37 @@ impl DeviceController {
                 self.config.saved_lid_logo_mode = None;
             }
 
-            match self.config.save() {
-                Ok(()) => info!(
-                    "Committed settings to {}: ac={:?}, battery={:?}, auto_switch={}, disable_lid_logo_on_battery={}",
-                    DaemonConfig::default_path()
-                        .map(|p| p.display().to_string())
-                        .unwrap_or_else(|| "<unknown>".to_string()),
-                    self.config.ac_perf_mode,
-                    self.config.battery_perf_mode,
-                    self.config.auto_switch_power_profile,
-                    self.config.disable_lid_logo_on_battery,
-                ),
-                Err(e) => warn!("Failed to persist daemon config: {}", e),
+            let save_ok = match self.config.save() {
+                Ok(()) => {
+                    info!(
+                        "Committed settings to {}: ac={:?}, battery={:?}, auto_switch={}, disable_lid_logo_on_battery={}, switch_refresh_rate_on_battery={}",
+                        DaemonConfig::default_path()
+                            .map(|p| p.display().to_string())
+                            .unwrap_or_else(|| "<unknown>".to_string()),
+                        self.config.ac_perf_mode,
+                        self.config.battery_perf_mode,
+                        self.config.auto_switch_power_profile,
+                        self.config.disable_lid_logo_on_battery,
+                        self.config.switch_refresh_rate_on_battery,
+                    );
+                    true
+                }
+                Err(e) => {
+                    warn!("Failed to persist daemon config: {}", e);
+                    false
+                }
+            };
+
+            if save_ok {
+                if let Some(target) = display_refresh_for_config_toggle(
+                    was_switch_refresh,
+                    self.config.switch_refresh_rate_on_battery,
+                    live_ps,
+                ) {
+                    // Only retry on failure while the feature remains enabled (never leave zombie retry on disable)
+                    self.display_worker
+                        .schedule(target, self.config.switch_refresh_rate_on_battery);
+                }
             }
             return match self.read_snapshot() {
                 Ok(snapshot) => Response::Status {
