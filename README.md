@@ -177,6 +177,10 @@ To request or add support for an unrecognized Razer Blade model, use `bhelper pr
 2. [Open an issue](https://github.com/izacus/blade-helper/issues/new) in this repository with your laptop's exact model name and the full output of `bhelper probe-device`.
 3. *(Optional, for contributors)* Paste the generated `Descriptor` into `SUPPORTED` in [librazer/src/descriptor.rs](librazer/src/descriptor.rs), verify its supported `perf_modes` and exit fallback modes (`exit_perf_mode_ac` / `exit_perf_mode_battery`) with `bhelper info` and `bhelper status`, and open a PR.
 
+## Privacy & Security
+
+BladeHelper collects no data and never connects to the internet on its own. All release binaries are built directly on [GitHub Actions](https://github.com/izacus/blade-helper/actions/workflows/release.yml) from public source code, never on a personal machine, to prevent tampering.
+
 ## Reverse Engineering
 
 Read about the USB HID protocol and reverse engineering process in [data/README.md](data/README.md).
