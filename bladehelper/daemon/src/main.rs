@@ -196,6 +196,7 @@ pub(crate) fn run_daemon_loop(
                 PowerEventKind::SystemSuspended => ctrl.handle_system_suspend(),
                 PowerEventKind::SystemResumed => ctrl.handle_system_resume(),
                 PowerEventKind::DisplayResumed => ctrl.handle_display_resume(),
+                PowerEventKind::LidOpened => ctrl.handle_session_active(),
             }
         }
     });

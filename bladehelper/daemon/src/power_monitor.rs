@@ -18,6 +18,10 @@ pub const DISPLAY_STATE_OFF: u32 = 0;
 pub const DISPLAY_STATE_ON: u32 = 1;
 pub const DISPLAY_STATE_DIMMED: u32 = 2;
 
+/// Windows laptop lid switch state values delivered with `GUID_LIDSWITCH_STATE_CHANGE`.
+pub const LID_STATE_CLOSED: u32 = 0;
+pub const LID_STATE_OPEN: u32 = 1;
+
 /// Kind of OS power event delivered to the daemon.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PowerEventKind {
@@ -34,6 +38,9 @@ pub enum PowerEventKind {
     /// Console display turned back on after being off (catches Modern Standby `506`/`507`
     /// and lid-open cycles on AC where Windows does not fire `PBT_APMRESUMEAUTOMATIC`).
     DisplayResumed,
+    /// Laptop lid transitioned from closed to open while awake (e.g. exiting clamshell mode
+    /// while external monitors are already active, so `GUID_CONSOLE_DISPLAY_STATE` never toggled).
+    LidOpened,
 }
 
 /// Classifies a Windows power broadcast event into a [`PowerEventKind`].
@@ -60,6 +67,7 @@ pub fn classify_power_event(event_type: u32) -> Option<PowerEventKind> {
 pub struct PowerEventFilter {
     suspended: bool,
     display_off: bool,
+    lid_closed: bool,
     power_scheme_initialized: bool,
 }
 
@@ -68,6 +76,7 @@ impl PowerEventFilter {
         Self {
             suspended: false,
             display_off: false,
+            lid_closed: false,
             power_scheme_initialized: false,
         }
     }
@@ -78,6 +87,10 @@ impl PowerEventFilter {
 
     pub const fn is_display_off(&self) -> bool {
         self.display_off
+    }
+
+    pub const fn is_lid_closed(&self) -> bool {
+        self.lid_closed
     }
 
     /// Processes a raw Windows `PBT_*` power broadcast event (suspend/resume,
@@ -148,6 +161,29 @@ impl PowerEventFilter {
                 self.display_off = false;
                 if was_off && !self.suspended {
                     Some(PowerEventKind::DisplayResumed)
+                } else {
+                    None
+                }
+            }
+            _ => None,
+        }
+    }
+
+    /// Processes a `GUID_LIDSWITCH_STATE_CHANGE` payload (`0` = Closed, `1` = Open).
+    ///
+    /// Emits `LidOpened` only on a `Closed` → `Open` transition while awake (never on the
+    /// initial registration callback when the lid is already open, and never while suspended).
+    pub fn on_lid_state(&mut self, state: u32) -> Option<PowerEventKind> {
+        match state {
+            LID_STATE_CLOSED => {
+                self.lid_closed = true;
+                None
+            }
+            LID_STATE_OPEN => {
+                let was_closed = self.lid_closed;
+                self.lid_closed = false;
+                if was_closed && !self.suspended {
+                    Some(PowerEventKind::LidOpened)
                 } else {
                     None
                 }
@@ -249,6 +285,7 @@ impl PowerMonitor {
                                     let mut deadline = first_at
                                         + Duration::from_millis(match kind {
                                             PowerEventKind::SystemResumed => 1000,
+                                            PowerEventKind::LidOpened => 1000,
                                             PowerEventKind::PowerReconfigured => 750,
                                             PowerEventKind::DisplayResumed => 500,
                                             PowerEventKind::PowerSourceChanged => 250,
@@ -292,6 +329,7 @@ impl PowerMonitor {
                                                     kind,
                                                     PowerEventKind::PowerSourceChanged
                                                         | PowerEventKind::PowerReconfigured
+                                                        | PowerEventKind::LidOpened
                                                 ) {
                                                     kind = PowerEventKind::DisplayResumed;
                                                     deadline = std::time::Instant::now()
@@ -301,14 +339,31 @@ impl PowerMonitor {
                                             Ok(MonitorSignal::Event(
                                                 PowerEventKind::PowerSourceChanged,
                                             )) => {
-                                                if kind == PowerEventKind::PowerReconfigured {
+                                                if matches!(
+                                                    kind,
+                                                    PowerEventKind::PowerReconfigured
+                                                        | PowerEventKind::LidOpened
+                                                ) {
                                                     kind = PowerEventKind::PowerSourceChanged;
+                                                }
+                                            }
+                                            Ok(MonitorSignal::Event(PowerEventKind::LidOpened)) => {
+                                                // Never downgrade a power/resume event, but give CCD
+                                                // enough settle time for the internal panel to come up.
+                                                let extended = (std::time::Instant::now()
+                                                    + Duration::from_millis(1000))
+                                                .min(max_deadline);
+                                                if extended > deadline {
+                                                    deadline = extended;
                                                 }
                                             }
                                             Ok(MonitorSignal::Event(
                                                 PowerEventKind::PowerReconfigured,
                                             ))
                                             | Ok(MonitorSignal::ExternalPowerReconfigured) => {
+                                                if kind == PowerEventKind::LidOpened {
+                                                    kind = PowerEventKind::PowerReconfigured;
+                                                }
                                                 if kind == PowerEventKind::PowerReconfigured {
                                                     // Gently slide the coalesce window during bursty
                                                     // dock/eGPU/PD handoffs, capped at 1500ms total.
@@ -452,7 +507,8 @@ mod win {
         POWERBROADCAST_SETTING,
     };
     use windows_sys::Win32::System::SystemServices::{
-        GUID_ACDC_POWER_SOURCE, GUID_CONSOLE_DISPLAY_STATE, GUID_POWERSCHEME_PERSONALITY,
+        GUID_ACDC_POWER_SOURCE, GUID_CONSOLE_DISPLAY_STATE, GUID_LIDSWITCH_STATE_CHANGE,
+        GUID_POWERSCHEME_PERSONALITY,
     };
     use windows_sys::Win32::UI::WindowsAndMessaging::DEVICE_NOTIFY_CALLBACK;
 
@@ -485,6 +541,7 @@ mod win {
     pub struct RegistrationGuard {
         power_handle: HPOWERNOTIFY,
         display_handle: HPOWERNOTIFY,
+        lid_handle: HPOWERNOTIFY,
         scheme_handle: HPOWERNOTIFY,
         suspend_handle: HPOWERNOTIFY,
         pnp_handles: Vec<HCMNOTIFICATION>,
@@ -515,6 +572,12 @@ mod win {
                         all_unregistered = false;
                     }
                     self.display_handle = 0;
+                }
+                if self.lid_handle != 0 {
+                    if PowerSettingUnregisterNotification(self.lid_handle) != ERROR_SUCCESS {
+                        all_unregistered = false;
+                    }
+                    self.lid_handle = 0;
                 }
                 if self.scheme_handle != 0 {
                     if PowerSettingUnregisterNotification(self.scheme_handle) != ERROR_SUCCESS {
@@ -584,6 +647,13 @@ mod win {
                             let display_state =
                                 ptr::read_unaligned(pbs.Data.as_ptr() as *const u32);
                             if let Some(kind) = state.filter.on_display_state(display_state) {
+                                let _ = state.tx.send(MonitorSignal::Event(kind));
+                            }
+                        }
+                    } else if guid_eq(&pbs.PowerSetting, &GUID_LIDSWITCH_STATE_CHANGE) {
+                        if pbs.DataLength >= std::mem::size_of::<u32>() as u32 {
+                            let lid_state = ptr::read_unaligned(pbs.Data.as_ptr() as *const u32);
+                            if let Some(kind) = state.filter.on_lid_state(lid_state) {
                                 let _ = state.tx.send(MonitorSignal::Event(kind));
                             }
                         }
@@ -764,6 +834,23 @@ mod win {
             display_handle = 0;
         }
 
+        let mut lid_handle: HPOWERNOTIFY = 0;
+        let lid_status = unsafe {
+            PowerSettingRegisterNotification(
+                &GUID_LIDSWITCH_STATE_CHANGE,
+                DEVICE_NOTIFY_CALLBACK,
+                (&mut *params as *mut DEVICE_NOTIFY_SUBSCRIBE_PARAMETERS).cast(),
+                &mut lid_handle as *mut HPOWERNOTIFY as *mut HANDLE,
+            )
+        };
+        if lid_status != ERROR_SUCCESS {
+            debug!(
+                "Failed to register Windows lid switch state notifications ({})",
+                lid_status
+            );
+            lid_handle = 0;
+        }
+
         let mut scheme_handle: HPOWERNOTIFY = 0;
         let scheme_status = unsafe {
             PowerSettingRegisterNotification(
@@ -803,6 +890,7 @@ mod win {
         Ok(RegistrationGuard {
             power_handle,
             display_handle,
+            lid_handle,
             scheme_handle,
             suspend_handle,
             pnp_handles,

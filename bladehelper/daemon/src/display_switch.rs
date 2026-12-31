@@ -20,11 +20,18 @@ use bladehelper_core::{DisplayRefreshTarget, DisplaySwitchOutcome};
 use log::{debug, info, warn};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::{self, JoinHandle};
+use std::time::{Duration, Instant};
+
+/// Bounded settle retry delays after a `Deferred` outcome (e.g. USB-C dock unplug where
+/// Windows takes 1–3s to tear down external DisplayPort monitors and light up the internal panel).
+const SETTLE_RETRY_DELAYS: [Duration; 2] =
+    [Duration::from_millis(1500), Duration::from_millis(3000)];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct ScheduledSwitch {
     target: DisplayRefreshTarget,
     retry_on_failure: bool,
+    settle_attempt: u8,
 }
 
 #[derive(Debug, Default)]
@@ -87,34 +94,36 @@ impl DisplaySwitchWorker {
                     let result: Result<DisplaySwitchOutcome, String> =
                         Ok(DisplaySwitchOutcome::NotNeeded);
 
-                    let should_retry = match &result {
+                    let (should_retry, allow_settle_retry) = match &result {
                         Ok(DisplaySwitchOutcome::Switched(hz)) => {
                             info!(
                                 "Switched internal display refresh rate to {}Hz ({:?})",
                                 hz, job.target
                             );
-                            false
+                            (false, false)
                         }
                         Ok(DisplaySwitchOutcome::NotNeeded) => {
                             debug!(
                                 "Display refresh switch ({:?}) not needed (DRR/VRR supported or already at target)",
                                 job.target
                             );
-                            false
+                            (false, false)
                         }
                         Ok(DisplaySwitchOutcome::Deferred(reason)) => {
                             debug!(
-                                "Deferred internal display refresh switch ({:?}): {}",
-                                job.target, reason
+                                "Deferred internal display refresh switch ({:?}, attempt {}): {}",
+                                job.target,
+                                job.settle_attempt + 1,
+                                reason
                             );
-                            job.retry_on_failure
+                            (job.retry_on_failure, job.retry_on_failure)
                         }
                         Err(e) => {
                             warn!(
                                 "Failed to switch internal display refresh rate ({:?}): {}",
                                 job.target, e
                             );
-                            job.retry_on_failure
+                            (job.retry_on_failure, false)
                         }
                     };
 
@@ -125,6 +134,47 @@ impl DisplaySwitchWorker {
                     // Only record retry_target if no newer request superseded this job while in flight
                     if st.pending.is_none() && st.last_scheduled == Some(job.target) {
                         st.retry_target = if should_retry { Some(job.target) } else { None };
+                        if allow_settle_retry {
+                            if let Some(&delay) =
+                                SETTLE_RETRY_DELAYS.get(job.settle_attempt as usize)
+                            {
+                                let deadline = Instant::now() + delay;
+                                while !st.shutdown
+                                    && st.pending.is_none()
+                                    && st.last_scheduled == Some(job.target)
+                                    && st.retry_target == Some(job.target)
+                                {
+                                    let Some(rem) =
+                                        deadline.checked_duration_since(Instant::now())
+                                    else {
+                                        break;
+                                    };
+                                    if rem.is_zero() {
+                                        break;
+                                    }
+                                    let (guard, timeout_res) =
+                                        cvar.wait_timeout(st, rem).unwrap_or_else(|e| e.into_inner());
+                                    st = guard;
+                                    if timeout_res.timed_out() {
+                                        break;
+                                    }
+                                }
+                                if st.shutdown {
+                                    break;
+                                }
+                                if st.pending.is_none()
+                                    && st.last_scheduled == Some(job.target)
+                                    && st.retry_target == Some(job.target)
+                                {
+                                    st.retry_target = None;
+                                    st.pending = Some(ScheduledSwitch {
+                                        target: job.target,
+                                        retry_on_failure: true,
+                                        settle_attempt: job.settle_attempt + 1,
+                                    });
+                                }
+                            }
+                        }
                     }
                 }
             })
@@ -179,6 +229,7 @@ impl DisplaySwitchWorker {
         st.pending = Some(ScheduledSwitch {
             target,
             retry_on_failure,
+            settle_attempt: 0,
         });
         cvar.notify_one();
     }
@@ -205,28 +256,31 @@ impl DisplaySwitchWorker {
         st.pending = Some(ScheduledSwitch {
             target,
             retry_on_failure: true,
+            settle_attempt: 0,
         });
         cvar.notify_one();
     }
 
     /// Cancels all queued work and clears any deferred retry state (used on feature disable
-    /// or S0 suspend).
+    /// or S0 suspend). Wakes any in-progress settle wait immediately.
     pub fn cancel(&self) {
-        let (lock, _) = &*self.state;
+        let (lock, cvar) = &*self.state;
         let mut st = lock.lock().unwrap_or_else(|e| e.into_inner());
         st.pending = None;
         st.retry_target = None;
         st.last_scheduled = None;
+        cvar.notify_one();
     }
 
     /// Clears deferred retry state without cancelling a one-shot exit restore already queued.
     pub fn clear_retries(&self) {
-        let (lock, _) = &*self.state;
+        let (lock, cvar) = &*self.state;
         let mut st = lock.lock().unwrap_or_else(|e| e.into_inner());
         st.retry_target = None;
         if st.pending.is_some_and(|p| p.retry_on_failure) {
             st.pending = None;
         }
+        cvar.notify_one();
     }
 
     /// Returns `true` if a deferred/failed display refresh switch is waiting for retry.

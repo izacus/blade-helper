@@ -81,6 +81,9 @@ pub enum Request {
     RestoreExitMode,
     /// Re-enable daemon control after a previous `RestoreExitMode` backoff and reconcile EC state.
     ResumeControl,
+    /// Notify daemon that Windows display topology changed (e.g. monitor plug/unplug or Win+P)
+    /// so any deferred internal display refresh switch can be retried without touching EC hardware.
+    DisplayTopologyChanged,
 }
 
 /// IPC response returned by `bladehelper-daemon`.

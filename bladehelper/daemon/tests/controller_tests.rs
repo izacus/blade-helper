@@ -859,11 +859,22 @@ fn test_controller_display_refresh_retries_on_session_active_and_resume_control(
         ]
     );
 
+    // DisplayTopologyChanged (e.g. Win+P / monitor unplug) retries without requiring EC connection
+    assert_eq!(
+        ctrl.handle_request(bladehelper_core::Request::DisplayTopologyChanged),
+        bladehelper_core::Response::Pong
+    );
+    assert_eq!(ctrl.recorded_display_targets().len(), 4);
+
     // Entering S0 suspend cancels pending display switches and suppresses retries
     ctrl.handle_system_suspend();
     assert!(!ctrl.has_pending_display_refresh());
     ctrl.handle_session_active();
-    assert_eq!(ctrl.recorded_display_targets().len(), 3);
+    assert!(matches!(
+        ctrl.handle_request(bladehelper_core::Request::DisplayTopologyChanged),
+        bladehelper_core::Response::Error { .. }
+    ));
+    assert_eq!(ctrl.recorded_display_targets().len(), 4);
 }
 
 #[test]

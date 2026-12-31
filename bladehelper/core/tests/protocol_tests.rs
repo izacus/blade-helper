@@ -32,6 +32,7 @@ fn test_request_roundtrip() {
         },
         Request::RestoreExitMode,
         Request::ResumeControl,
+        Request::DisplayTopologyChanged,
     ];
 
     for req in requests {

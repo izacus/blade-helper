@@ -2,8 +2,9 @@
 use bladehelper_daemon::power_monitor::PowerMonitor;
 use bladehelper_daemon::power_monitor::{
     classify_power_event, PowerEventFilter, PowerEventKind, DISPLAY_STATE_DIMMED,
-    DISPLAY_STATE_OFF, DISPLAY_STATE_ON, PBT_APMPOWERSTATUSCHANGE, PBT_APMRESUMEAUTOMATIC,
-    PBT_APMRESUMESUSPEND, PBT_APMSUSPEND, PBT_POWERSETTINGCHANGE,
+    DISPLAY_STATE_OFF, DISPLAY_STATE_ON, LID_STATE_CLOSED, LID_STATE_OPEN,
+    PBT_APMPOWERSTATUSCHANGE, PBT_APMRESUMEAUTOMATIC, PBT_APMRESUMESUSPEND, PBT_APMSUSPEND,
+    PBT_POWERSETTINGCHANGE,
 };
 #[cfg(windows)]
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -151,6 +152,41 @@ fn test_power_event_filter_tracks_modern_standby_display_wake_and_closed_lid_bur
         Some(PowerEventKind::DisplayResumed)
     );
     assert!(!filter.is_display_off());
+}
+
+#[test]
+fn test_power_event_filter_tracks_lid_open_transitions() {
+    let mut filter = PowerEventFilter::new();
+    assert!(!filter.is_lid_closed());
+
+    // Initial registration callback when lid is already open must not emit LidOpened
+    assert_eq!(filter.on_lid_state(LID_STATE_OPEN), None);
+    assert!(!filter.is_lid_closed());
+
+    // Clamshell close -> open while awake (external monitors active) emits LidOpened
+    assert_eq!(filter.on_lid_state(LID_STATE_CLOSED), None);
+    assert!(filter.is_lid_closed());
+    assert_eq!(
+        filter.on_lid_state(LID_STATE_OPEN),
+        Some(PowerEventKind::LidOpened)
+    );
+    assert!(!filter.is_lid_closed());
+
+    // Lid events while suspended in S0 sleep are suppressed
+    assert_eq!(filter.on_raw_event(PBT_APMSUSPEND), None);
+    assert_eq!(filter.on_lid_state(LID_STATE_CLOSED), None);
+    assert_eq!(filter.on_lid_state(LID_STATE_OPEN), None);
+
+    // After wake, lid transitions work again
+    assert_eq!(
+        filter.on_raw_event(PBT_APMRESUMEAUTOMATIC),
+        Some(PowerEventKind::SystemResumed)
+    );
+    assert_eq!(filter.on_lid_state(LID_STATE_CLOSED), None);
+    assert_eq!(
+        filter.on_lid_state(LID_STATE_OPEN),
+        Some(PowerEventKind::LidOpened)
+    );
 }
 
 #[cfg(windows)]

@@ -1387,6 +1387,11 @@ impl DeviceController {
             };
         }
 
+        if matches!(request, Request::DisplayTopologyChanged) {
+            self.handle_session_active();
+            return Response::Pong;
+        }
+
         if let Request::UpdateConfig { mut config } = request {
             let was_disable_lid = self.config.disable_lid_logo_on_battery;
             let was_switch_refresh = self.config.switch_refresh_rate_on_battery;
@@ -1563,6 +1568,7 @@ impl DeviceController {
                 | Request::UpdateConfig { .. }
                 | Request::RestoreExitMode
                 | Request::ResumeControl
+                | Request::DisplayTopologyChanged
                 | Request::ProbeKeyboardEffects
                 | Request::SetKeyboardEffect { .. }
                 | Request::SetKeyboardColor { .. } => Ok(()),

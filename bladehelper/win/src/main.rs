@@ -18,8 +18,7 @@ mod app {
     };
     use bladehelper_win::tray::{create_tray, format_tray_tooltip};
     use bladehelper_win::window_layout::{
-        compute_clamped_position, compute_flyout_position, compute_logical_bounds, ease_out_alpha,
-        PhysicalRect,
+        compute_clamped_position, compute_flyout_position, compute_logical_bounds, PhysicalRect,
     };
     use librazer::types::{
         BatteryChargeLimit, CpuBoost, FanMode, FnKeyMode, GpuBoost, KeyboardEffect,
@@ -60,11 +59,11 @@ mod app {
         AllowSetForegroundWindow, CreateWindowExW, DefWindowProcW, DestroyWindow, EnumWindows,
         GetCursorPos, GetForegroundWindow, GetWindowLongW, GetWindowRect, GetWindowTextW,
         GetWindowThreadProcessId, RegisterClassW, SendMessageW, SetForegroundWindow,
-        SetLayeredWindowAttributes, SetWindowLongW, SetWindowPos, SystemParametersInfoW,
-        UnregisterClassW, ASFW_ANY, GWL_EXSTYLE, HTCAPTION, LWA_ALPHA, SPI_GETCLIENTAREAANIMATION,
-        SPI_GETWORKAREA, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER,
-        SW_SHOWNORMAL, WM_CLOSE, WM_ENDSESSION, WM_NCLBUTTONDOWN, WM_QUERYENDSESSION, WNDCLASSW,
-        WS_EX_APPWINDOW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_OVERLAPPED,
+        SetWindowLongW, SetWindowPos, SystemParametersInfoW, UnregisterClassW, ASFW_ANY,
+        GWL_EXSTYLE, HTCAPTION, HWND_TOPMOST, SPI_GETWORKAREA, SWP_FRAMECHANGED, SWP_NOACTIVATE,
+        SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, SW_SHOWNORMAL, WM_CLOSE,
+        WM_DISPLAYCHANGE, WM_ENDSESSION, WM_NCLBUTTONDOWN, WM_QUERYENDSESSION, WNDCLASSW,
+        WS_EX_APPWINDOW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_OVERLAPPED,
     };
 
     /// Set to true when the user manually drags the flyout; reset to false when re-opened from tray.
@@ -102,6 +101,7 @@ mod app {
         PICKER_CANCEL_SEQ.fetch_add(1, Ordering::AcqRel);
         color_picker::close_active_picker();
         destroy_active_window();
+        DISPLAY_CHANGE_CB.with(|slot| *slot.borrow_mut() = None);
         TRAY_ICON.with(|slot| *slot.borrow_mut() = None);
         let _ = slint::quit_event_loop();
     }
@@ -133,6 +133,14 @@ mod app {
                         if wparam != 0 {
                             quit_ui_cleanly();
                         }
+                        0
+                    }
+                    WM_DISPLAYCHANGE => {
+                        DISPLAY_CHANGE_CB.with(|slot| {
+                            if let Some(cb) = slot.borrow().as_ref() {
+                                cb();
+                            }
+                        });
                         0
                     }
                     _ => DefWindowProcW(hwnd, msg, wparam, lparam),
@@ -322,14 +330,20 @@ mod app {
         }
     }
 
+    /// Returns the work area and effective DPI of the monitor containing physical screen `pt`.
+    fn point_monitor_metrics(pt: (i32, i32)) -> Option<(PhysicalRect, u32)> {
+        let hmon =
+            unsafe { MonitorFromPoint(POINT { x: pt.0, y: pt.1 }, MONITOR_DEFAULTTONEAREST) };
+        monitor_work_area_and_dpi(hmon)
+    }
+
     /// Returns the work area and effective DPI of the monitor currently containing the cursor
     /// (falling back to the primary monitor's work area at 96 DPI).
     fn cursor_monitor_metrics() -> Option<(PhysicalRect, u32)> {
         unsafe {
             let mut pt = POINT { x: 0, y: 0 };
             if GetCursorPos(&mut pt) != 0 {
-                let hmon = MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST);
-                if let Some(m) = monitor_work_area_and_dpi(hmon) {
+                if let Some(m) = point_monitor_metrics((pt.x, pt.y)) {
                     return Some(m);
                 }
             }
@@ -366,6 +380,21 @@ mod app {
         monitor_work_area_and_dpi(hmon)
     }
 
+    fn target_monitor_metrics(hwnd: HWND) -> Option<(PhysicalRect, u32)> {
+        if !USER_DRAGGED.load(Ordering::Relaxed) {
+            if let Some(anchor) = TARGET_ANCHOR_MONITOR.with(|slot| *slot.borrow()) {
+                return Some(anchor);
+            }
+        }
+        window_monitor_metrics(hwnd).or_else(cursor_monitor_metrics)
+    }
+
+    fn apply_monitor_bounds_for(ui: &MainWindow, work_area: PhysicalRect, dpi: u32) {
+        let bounds = compute_logical_bounds(work_area, dpi);
+        ui.set_max_window_width(bounds.max_width);
+        ui.set_max_window_height(bounds.max_height);
+    }
+
     /// Updates `MainWindow`'s max logical width/height so the flyout never overflows the target
     /// monitor's work area at any DPI scaling factor (100%–300%).
     fn apply_monitor_bounds(ui: &MainWindow, use_cursor_monitor: bool) {
@@ -373,12 +402,10 @@ mod app {
             cursor_monitor_metrics()
         } else {
             let hwnd = find_own_bladehelper_hwnd();
-            window_monitor_metrics(hwnd).or_else(cursor_monitor_metrics)
+            target_monitor_metrics(hwnd)
         };
         if let Some((work_area, dpi)) = metrics {
-            let bounds = compute_logical_bounds(work_area, dpi);
-            ui.set_max_window_width(bounds.max_width);
-            ui.set_max_window_height(bounds.max_height);
+            apply_monitor_bounds_for(ui, work_area, dpi);
         }
     }
 
@@ -412,40 +439,17 @@ mod app {
         search.found
     }
 
-    /// Returns `true` if Windows "Animation effects" are enabled in system settings.
-    fn animations_enabled() -> bool {
-        let mut enabled: i32 = 1;
-        unsafe {
-            let _ = SystemParametersInfoW(
-                SPI_GETCLIENTAREAANIMATION,
-                0,
-                (&mut enabled as *mut i32).cast(),
-                0,
-            );
-        }
-        enabled != 0
-    }
-
-    /// Sets the layered window opacity (`0..=255`).
-    fn set_window_alpha(hwnd: HWND, alpha: u8) {
-        if hwnd.is_null() {
-            return;
-        }
-        unsafe {
-            let _ = SetLayeredWindowAttributes(hwnd, 0, alpha, LWA_ALPHA);
-        }
-    }
-
-    /// Applies Windows 11 rounded corners, `WS_EX_TOOLWINDOW` (hides from Taskbar/Alt+Tab),
-    /// and `WS_EX_LAYERED` (enables smooth DWM fade-in/fade-out transitions).
+    /// Applies Windows 11 rounded corners and `WS_EX_TOOLWINDOW` (hides from Taskbar/Alt+Tab).
+    ///
+    /// Deliberately avoids `WS_EX_LAYERED` on the hardware-accelerated WGL/OpenGL (`femtovg`)
+    /// window so DWM never blanks or stalls presentation on multi-GPU / eGPU setups.
     fn apply_win11_flyout_style(hwnd: HWND) {
         if hwnd.is_null() {
             return;
         }
         unsafe {
             let ex = GetWindowLongW(hwnd, GWL_EXSTYLE);
-            let desired =
-                (ex | WS_EX_TOOLWINDOW as i32 | WS_EX_LAYERED as i32) & !(WS_EX_APPWINDOW as i32);
+            let desired = (ex | WS_EX_TOOLWINDOW as i32) & !(WS_EX_APPWINDOW as i32);
             if desired != ex {
                 SetWindowLongW(hwnd, GWL_EXSTYLE, desired);
                 SetWindowPos(
@@ -468,10 +472,9 @@ mod app {
         }
     }
 
-    /// Positions the popup near the bottom-right corner of the target monitor (cursor monitor
-    /// on open, or current window monitor on dynamic height resize), clamped strictly inside `rcWork`
-    /// with DPI-scaled margins and cross-monitor mixed-DPI projection.
-    fn position_and_focus_window(use_cursor_monitor: bool, focus: bool) {
+    /// Positions the popup near the bottom-right corner of the anchored target monitor,
+    /// clamped strictly inside `rcWork` with DPI-scaled margins and mixed-DPI projection.
+    fn position_and_focus_window(focus: bool) {
         let hwnd = find_own_bladehelper_hwnd();
         if hwnd.is_null() {
             return;
@@ -484,28 +487,17 @@ mod app {
                 right: 0,
                 bottom: 0,
             };
-            let metrics = if use_cursor_monitor {
-                cursor_monitor_metrics()
-            } else {
-                window_monitor_metrics(hwnd).or_else(cursor_monitor_metrics)
-            };
-            if let Some((work_area, target_dpi)) = metrics {
+            if let Some((work_area, target_dpi)) = target_monitor_metrics(hwnd) {
                 if GetWindowRect(hwnd, &mut win_rect) != 0 {
                     let win_w = win_rect.right - win_rect.left;
                     let win_h = win_rect.bottom - win_rect.top;
                     let current_dpi = GetDpiForWindow(hwnd);
                     let (x, y) =
                         compute_flyout_position(work_area, win_w, win_h, current_dpi, target_dpi);
-                    if x != win_rect.left || y != win_rect.top {
-                        SetWindowPos(
-                            hwnd,
-                            std::ptr::null_mut(),
-                            x,
-                            y,
-                            0,
-                            0,
-                            SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
-                        );
+                    if focus {
+                        SetWindowPos(hwnd, HWND_TOPMOST, x, y, 0, 0, SWP_NOSIZE | SWP_SHOWWINDOW);
+                    } else if x != win_rect.left || y != win_rect.top {
+                        SetWindowPos(hwnd, HWND_TOPMOST, x, y, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE);
                     }
                 }
             }
@@ -565,7 +557,7 @@ mod app {
         if USER_DRAGGED.load(Ordering::Relaxed) {
             clamp_window_to_work_area();
         } else {
-            position_and_focus_window(false, false);
+            position_and_focus_window(false);
         }
     }
 
@@ -670,6 +662,9 @@ mod app {
 
     thread_local! {
         static TRAY_ICON: RefCell<Option<TrayIcon>> = const { RefCell::new(None) };
+        static DISPLAY_CHANGE_CB: RefCell<Option<Rc<dyn Fn()>>> = const { RefCell::new(None) };
+        static TARGET_ANCHOR_MONITOR: RefCell<Option<(PhysicalRect, u32)>> =
+            const { RefCell::new(None) };
         static LAST_TOOLTIP: RefCell<String> = const { RefCell::new(String::new()) };
         static ACTIVE_WINDOW: RefCell<Option<MainWindow>> = const { RefCell::new(None) };
         static CACHED_SNAPSHOT: RefCell<Option<(DeviceSnapshot, BatteryTelemetry, bool)>> =
@@ -1256,6 +1251,7 @@ mod app {
                     IS_DRAGGING.store(false, Ordering::Release);
                     if moved {
                         USER_DRAGGED.store(true, Ordering::Relaxed);
+                        TARGET_ANCHOR_MONITOR.with(|slot| *slot.borrow_mut() = None);
                     }
 
                     // Ensure clean pointer state after the modal drag loop exits
@@ -1688,7 +1684,6 @@ mod app {
         let ever_focused: Rc<Cell<bool>> = Rc::new(Cell::new(false));
         let focus_timer = Rc::new(Timer::default());
         let poll_timer = Rc::new(Timer::default());
-        let anim_timer = Rc::new(Timer::default());
         let hidden_at: Rc<Cell<Option<Instant>>> = Rc::new(Cell::new(None));
 
         let hide_popup: Rc<dyn Fn(bool)> = {
@@ -1697,16 +1692,15 @@ mod app {
             let hidden = hidden_at.clone();
             let ft = focus_timer.clone();
             let pt = poll_timer.clone();
-            let at = anim_timer.clone();
             Rc::new(move |record_auto_hide: bool| {
                 shown.set(None);
                 focused.set(false);
+                TARGET_ANCHOR_MONITOR.with(|slot| *slot.borrow_mut() = None);
                 if record_auto_hide {
                     hidden.set(Some(Instant::now()));
                 }
                 ft.stop();
                 pt.stop();
-                at.stop();
 
                 // Close any open native Color Picker dialog so it is never orphaned as HWND_TOPMOST
                 if MODAL_DIALOG_OPEN.load(Ordering::Acquire) {
@@ -1714,7 +1708,6 @@ mod app {
                     color_picker::close_active_picker();
                 }
 
-                let mut is_visible = false;
                 with_active_window(|w| {
                     // Cancel any active slider drag before synthetic pointer release
                     w.set_drag_cancel_seq(w.get_drag_cancel_seq().wrapping_add(1));
@@ -1725,46 +1718,31 @@ mod app {
                         });
                     w.window()
                         .dispatch_event(slint::platform::WindowEvent::PointerExited);
-                    is_visible = w.window().is_visible();
                 });
-                if !is_visible {
-                    destroy_active_window();
-                    return;
-                }
-                let hwnd = find_own_bladehelper_hwnd();
-                if animations_enabled() && !hwnd.is_null() {
-                    let start = Instant::now();
-                    let dur = Duration::from_millis(80);
-                    let at_inner = at.clone();
-                    at.start(TimerMode::Repeated, Duration::from_millis(16), move || {
-                        let t = start.elapsed().as_secs_f32() / dur.as_secs_f32();
-                        let h = find_own_bladehelper_hwnd();
-                        if t >= 1.0 {
-                            at_inner.stop();
-                            set_window_alpha(h, 0);
-                            destroy_active_window();
-                        } else {
-                            set_window_alpha(h, ease_out_alpha(t, 255, 0));
-                        }
-                    });
-                } else {
-                    destroy_active_window();
-                }
+                destroy_active_window();
             })
         };
 
-        let show_popup: Rc<dyn Fn()> = {
+        type ClickPoint = (i32, i32);
+        type PopupAction = Rc<dyn Fn(Option<ClickPoint>)>;
+
+        let show_popup: PopupAction = {
             let shown = shown_at.clone();
             let focused = ever_focused.clone();
             let ft = focus_timer.clone();
             let pt = poll_timer.clone();
-            let at = anim_timer.clone();
             let hide_for_win = hide_popup.clone();
-            Rc::new(move || {
-                at.stop();
+            Rc::new(move |click_pos: Option<(i32, i32)>| {
                 USER_DRAGGED.store(false, Ordering::Relaxed);
 
-                // Create a fresh MainWindow on demand (reusing only if mid-fade-out)
+                // Resolve and pin the target monitor BEFORE MainWindow::new()/show() so slow GPU
+                // initialization or post-click mouse movement can never send the flyout to the wrong monitor.
+                let anchor = click_pos
+                    .and_then(point_monitor_metrics)
+                    .or_else(cursor_monitor_metrics);
+                TARGET_ANCHOR_MONITOR.with(|slot| *slot.borrow_mut() = anchor);
+
+                // Create a fresh MainWindow on demand
                 let already_exists = ACTIVE_WINDOW.with(|slot| slot.borrow().is_some());
                 if !already_exists {
                     let ui = match MainWindow::new() {
@@ -1791,14 +1769,21 @@ mod app {
 
                 send_and_update(Request::GetStatus);
                 apply_display_state();
-                let animate = animations_enabled();
                 let mut shown_ok = false;
                 with_active_window(|w| {
-                    apply_monitor_bounds(w, true);
-                    let pre_hwnd = find_own_bladehelper_hwnd();
-                    if !pre_hwnd.is_null() {
-                        apply_win11_flyout_style(pre_hwnd);
-                        set_window_alpha(pre_hwnd, if animate { 0 } else { 255 });
+                    if let Some((work_area, target_dpi)) = anchor {
+                        apply_monitor_bounds_for(w, work_area, target_dpi);
+                        // Pre-position on the target monitor before show() so Winit creates the
+                        // HWND on the right monitor/DPI/GPU immediately.
+                        let est_w = ((436 * target_dpi) / 96) as i32;
+                        let est_h = ((560 * target_dpi) / 96).min(work_area.height() as u32) as i32;
+                        let (pre_x, pre_y) = compute_flyout_position(
+                            work_area, est_w, est_h, target_dpi, target_dpi,
+                        );
+                        w.window()
+                            .set_position(slint::PhysicalPosition::new(pre_x, pre_y));
+                    } else {
+                        apply_monitor_bounds(w, true);
                     }
                     match w.show() {
                         Ok(()) => {
@@ -1815,32 +1800,19 @@ mod app {
                     return;
                 }
 
-                position_and_focus_window(true, true);
-                let hwnd = find_own_bladehelper_hwnd();
-                if animate && !hwnd.is_null() {
-                    set_window_alpha(hwnd, 0);
-                    let start = Instant::now();
-                    let dur = Duration::from_millis(110);
-                    let at_inner = at.clone();
-                    at.start(TimerMode::Repeated, Duration::from_millis(16), move || {
-                        let t = start.elapsed().as_secs_f32() / dur.as_secs_f32();
-                        let h = find_own_bladehelper_hwnd();
-                        if t >= 1.0 {
-                            set_window_alpha(h, 255);
-                            at_inner.stop();
-                        } else {
-                            set_window_alpha(h, ease_out_alpha(t, 0, 255));
+                position_and_focus_window(true);
+                // Re-anchor once Slint settles its laid-out preferred height on the target monitor
+                for delay_ms in [20u64, 80u64] {
+                    Timer::single_shot(Duration::from_millis(delay_ms), move || {
+                        if USER_DRAGGED.load(Ordering::Relaxed) {
+                            return;
                         }
+                        with_active_window(|w2| {
+                            apply_monitor_bounds(w2, false);
+                        });
+                        position_and_focus_window(delay_ms == 20);
                     });
-                } else {
-                    set_window_alpha(hwnd, 255);
                 }
-                Timer::single_shot(Duration::from_millis(30), || {
-                    with_active_window(|w2| {
-                        apply_monitor_bounds(w2, false);
-                    });
-                    position_and_focus_window(false, true);
-                });
                 shown.set(Some(Instant::now()));
                 focused.set(false);
 
@@ -1891,7 +1863,7 @@ mod app {
         Timer::single_shot(Duration::from_millis(10), move || {
             send_and_update(Request::ResumeControl);
             if !start_minimized {
-                show_startup();
+                show_startup(None);
             } else {
                 apply_display_state();
             }
@@ -1900,13 +1872,24 @@ mod app {
         // Register UI-thread callbacks in thread_local so event-driven OS callbacks
         // (zero idle polling!) can invoke show/toggle cleanly on the Slint event loop.
         thread_local! {
-            static SHOW_CB: RefCell<Option<Rc<dyn Fn()>>> = RefCell::new(None);
-            static TOGGLE_CB: RefCell<Option<Rc<dyn Fn()>>> = RefCell::new(None);
-            static HOVER_REFRESH_CB: RefCell<Option<Rc<dyn Fn()>>> = RefCell::new(None);
+            static SHOW_CB: RefCell<Option<PopupAction>> = const { RefCell::new(None) };
+            static TOGGLE_CB: RefCell<Option<PopupAction>> = const { RefCell::new(None) };
+            static HOVER_REFRESH_CB: RefCell<Option<Rc<dyn Fn()>>> = const { RefCell::new(None) };
         }
 
         {
             SHOW_CB.with(|slot| *slot.borrow_mut() = Some(show_popup.clone()));
+
+            let display_change_timer = Rc::new(Timer::default());
+            let dct = display_change_timer.clone();
+            let display_change_rc: Rc<dyn Fn()> = Rc::new(move || {
+                // Debounce bursts of WM_DISPLAYCHANGE during dock/undock or Win+P transitions
+                dct.start(TimerMode::SingleShot, Duration::from_millis(500), || {
+                    send_and_update(Request::DisplayTopologyChanged);
+                    apply_display_state();
+                });
+            });
+            DISPLAY_CHANGE_CB.with(|slot| *slot.borrow_mut() = Some(display_change_rc));
 
             let last_hover_refresh: Rc<Cell<Option<Instant>>> = Rc::new(Cell::new(None));
             let hover_rc: Rc<dyn Fn()> = Rc::new(move || {
@@ -1923,7 +1906,7 @@ mod app {
             let hidden_toggle = hidden_at.clone();
             let hide_toggle = hide_popup.clone();
             let show_toggle = show_popup.clone();
-            let toggle_rc: Rc<dyn Fn()> = Rc::new(move || {
+            let toggle_rc: PopupAction = Rc::new(move |click_pos| {
                 // Prevent bounce-back when focus-loss auto-hid the popup on tray mouse-down
                 if let Some(h) = hidden_toggle.get() {
                     if h.elapsed() < Duration::from_millis(300) {
@@ -1939,7 +1922,7 @@ mod app {
                 if is_open {
                     hide_toggle(false);
                 } else {
-                    show_toggle();
+                    show_toggle(click_pos);
                 }
             });
             TOGGLE_CB.with(|slot| *slot.borrow_mut() = Some(toggle_rc));
@@ -1950,7 +1933,7 @@ mod app {
             let _ = slint::invoke_from_event_loop(|| {
                 SHOW_CB.with(|slot| {
                     if let Some(cb) = slot.borrow().as_ref() {
-                        cb();
+                        cb(None);
                     }
                 });
             });
@@ -1959,14 +1942,26 @@ mod app {
         // Event-driven tray icon left-click & hover-refresh handler (zero idle polling!)
         TrayIconEvent::set_event_handler(Some(|event| match event {
             TrayIconEvent::Click {
+                position,
+                rect,
                 button: MouseButton::Left,
                 button_state: MouseButtonState::Up,
                 ..
             } => {
-                let _ = slint::invoke_from_event_loop(|| {
+                let click_pos = if position.x != 0.0 || position.y != 0.0 {
+                    Some((position.x.round() as i32, position.y.round() as i32))
+                } else if rect.size.width > 0 || rect.size.height > 0 {
+                    Some((
+                        (rect.position.x + (rect.size.width as f64) / 2.0).round() as i32,
+                        (rect.position.y + (rect.size.height as f64) / 2.0).round() as i32,
+                    ))
+                } else {
+                    None
+                };
+                let _ = slint::invoke_from_event_loop(move || {
                     TOGGLE_CB.with(|slot| {
                         if let Some(cb) = slot.borrow().as_ref() {
-                            cb();
+                            cb(click_pos);
                         }
                     });
                 });
@@ -1991,7 +1986,7 @@ mod app {
                 let _ = slint::invoke_from_event_loop(|| {
                     SHOW_CB.with(|slot| {
                         if let Some(cb) = slot.borrow().as_ref() {
-                            cb();
+                            cb(None);
                         }
                     });
                 });
@@ -2012,6 +2007,7 @@ mod app {
         // Keep event loop alive even when window is hidden to tray
         slint::run_event_loop_until_quit()?;
         destroy_active_window();
+        DISPLAY_CHANGE_CB.with(|slot| *slot.borrow_mut() = None);
         TRAY_ICON.with(|slot| *slot.borrow_mut() = None);
         drop(shutdown_window);
         Ok(())
@@ -2032,6 +2028,7 @@ mod app {
             );
 
             unsafe {
+                assert_eq!(SendMessageW(sw.hwnd, WM_DISPLAYCHANGE, 32, 0), 0);
                 assert_eq!(SendMessageW(sw.hwnd, WM_QUERYENDSESSION, 0, 0), 1);
                 assert_eq!(SendMessageW(sw.hwnd, WM_CLOSE, 0, 0), 0);
                 assert_eq!(SendMessageW(sw.hwnd, WM_ENDSESSION, 1, 0), 0);
