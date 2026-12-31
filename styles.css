@@ -446,6 +446,40 @@ tbody tr:hover {
   margin-top: 18px;
 }
 
+/* Privacy section */
+.section-compact {
+  padding: 36px 0;
+}
+
+.heading-anchor {
+  color: inherit;
+  text-decoration: none;
+}
+
+.heading-anchor:hover::after {
+  content: " #";
+  color: var(--brand-text);
+  font-weight: 500;
+}
+
+.privacy-copy {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: 15px;
+  max-width: 660px;
+}
+
+.privacy-copy a {
+  color: var(--brand-text);
+  font-weight: 500;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.privacy-copy a:hover {
+  color: var(--text);
+}
+
 /* Footer */
 .site-footer {
   border-top: 1px solid var(--border);
