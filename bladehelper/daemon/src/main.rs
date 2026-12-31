@@ -165,7 +165,19 @@ fn install_ctrl_handler(shutdown: Arc<AtomicBool>) {
     }
 }
 
-pub(crate) fn run_daemon_loop(shutdown: Arc<AtomicBool>, session_rx: Option<mpsc::Receiver<()>>) {
+/// Control events forwarded from the Windows Service Control Manager into the daemon loop.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) enum ServiceEvent {
+    /// Interactive console session logged on, unlocked, or reconnected.
+    SessionActive,
+    /// `PBT_APMPOWERSTATUSCHANGE` power-status broadcast from SCM.
+    PowerStatusChange,
+}
+
+pub(crate) fn run_daemon_loop(
+    shutdown: Arc<AtomicBool>,
+    service_rx: Option<mpsc::Receiver<ServiceEvent>>,
+) {
     if let Err(e) = DaemonConfig::ensure_restricted_dir() {
         warn!("Could not secure daemon config directory on startup: {}", e);
     }
@@ -173,49 +185,64 @@ pub(crate) fn run_daemon_loop(shutdown: Arc<AtomicBool>, session_rx: Option<mpsc
     let poll_ms = config.poll_interval_ms.max(500);
     let controller = Arc::new(Mutex::new(DeviceController::new(config)));
 
-    // Listen for Windows Service session logon/unlock/console-connect events to retry any
-    // display refresh switches that were deferred while locked or before user logon.
-    let session_thread = session_rx.map(|rx| {
-        let session_ctrl = controller.clone();
-        let session_shutdown = shutdown.clone();
-        std::thread::spawn(move || {
-            while rx.recv().is_ok() {
-                if session_shutdown.load(Ordering::Relaxed) {
-                    break;
-                }
-                // Coalesce bursty logon/unlock notifications and allow desktop activation to settle
-                let deadline = std::time::Instant::now() + std::time::Duration::from_millis(500);
-                while let Some(rem) = deadline.checked_duration_since(std::time::Instant::now()) {
-                    if rem.is_zero() {
-                        break;
-                    }
-                    match rx.recv_timeout(rem) {
-                        Ok(()) => {}
-                        Err(mpsc::RecvTimeoutError::Timeout) => break,
-                        Err(mpsc::RecvTimeoutError::Disconnected) => return,
-                    }
-                }
-                if session_shutdown.load(Ordering::Relaxed) {
-                    break;
-                }
-                if let Ok(mut ctrl) = session_ctrl.lock() {
-                    ctrl.handle_session_active();
-                }
-            }
-        })
-    });
-
-    // Event-driven power-source & suspend/hibernate monitor (zero idle USB polling on Windows)
+    // Event-driven power-source, reconfiguration, & suspend/hibernate monitor (zero idle USB polling on Windows)
     let poll_ctrl = controller.clone();
     let power_monitor = PowerMonitor::start(shutdown.clone(), poll_ms, move |kind| {
         if let Ok(mut ctrl) = poll_ctrl.lock() {
             match kind {
-                PowerEventKind::PowerSourceChanged => ctrl.poll_power_source(),
+                PowerEventKind::PowerSourceChanged | PowerEventKind::PowerReconfigured => {
+                    ctrl.poll_power_source()
+                }
                 PowerEventKind::SystemSuspended => ctrl.handle_system_suspend(),
                 PowerEventKind::SystemResumed => ctrl.handle_system_resume(),
                 PowerEventKind::DisplayResumed => ctrl.handle_display_resume(),
             }
         }
+    });
+
+    // Listen for Windows Service session logon/unlock/console-connect and power-status events.
+    let power_trigger = power_monitor.reconfigure_trigger();
+    let session_thread = service_rx.map(|rx| {
+        let session_ctrl = controller.clone();
+        let session_shutdown = shutdown.clone();
+        std::thread::spawn(move || {
+            while let Ok(evt) = rx.recv() {
+                if session_shutdown.load(Ordering::Relaxed) {
+                    break;
+                }
+                match evt {
+                    ServiceEvent::PowerStatusChange => {
+                        power_trigger.notify();
+                    }
+                    ServiceEvent::SessionActive => {
+                        // Coalesce bursty logon/unlock notifications and allow desktop activation to settle
+                        let deadline =
+                            std::time::Instant::now() + std::time::Duration::from_millis(500);
+                        while let Some(rem) =
+                            deadline.checked_duration_since(std::time::Instant::now())
+                        {
+                            if rem.is_zero() {
+                                break;
+                            }
+                            match rx.recv_timeout(rem) {
+                                Ok(ServiceEvent::SessionActive) => {}
+                                Ok(ServiceEvent::PowerStatusChange) => {
+                                    power_trigger.notify();
+                                }
+                                Err(mpsc::RecvTimeoutError::Timeout) => break,
+                                Err(mpsc::RecvTimeoutError::Disconnected) => return,
+                            }
+                        }
+                        if session_shutdown.load(Ordering::Relaxed) {
+                            break;
+                        }
+                        if let Ok(mut ctrl) = session_ctrl.lock() {
+                            ctrl.handle_session_active();
+                        }
+                    }
+                }
+            }
+        })
     });
 
     let listener = match ipc::bind_listener(ipc::DEFAULT_PIPE_NAME) {

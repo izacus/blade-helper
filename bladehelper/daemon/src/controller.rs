@@ -743,7 +743,9 @@ impl DeviceController {
         }
     }
 
-    /// Polls power source (`0x078c`) and switches performance mode / lid logo on AC ↔ Battery transitions.
+    /// Polls power source (`0x078c`) and switches performance mode / lid logo on AC ↔ Battery
+    /// transitions or reconciles EC drift on power reconfigurations (e.g., dual-charger or
+    /// USB-C PD handoffs).
     pub fn poll_power_source(&mut self) {
         if self.is_inert() {
             debug!(
@@ -755,20 +757,35 @@ impl DeviceController {
         if !self.try_connect() {
             return;
         }
-        let dev = match self.device.as_ref() {
-            Some(d) => d,
-            None => return,
-        };
-        let current = match command::get_power_source(dev) {
-            Ok(p) => p,
-            Err(e) => {
+        let current = match self.device.as_ref().map(command::get_power_source) {
+            Some(Ok(p)) => p,
+            Some(Err(e)) => {
                 debug!(
-                    "Power source read failed ({}); dropping stale HID handle",
+                    "Power source read failed ({}); reconnecting once",
                     e
                 );
                 self.drop_device();
-                return;
+                if !self.try_connect() {
+                    return;
+                }
+                match self.device.as_ref().map(command::get_power_source) {
+                    Some(Ok(p)) => p,
+                    Some(Err(e2)) => {
+                        debug!(
+                            "Power source read failed after reconnect ({}); dropping stale HID handle",
+                            e2
+                        );
+                        self.drop_device();
+                        return;
+                    }
+                    None => return,
+                }
             }
+            None => return,
+        };
+        let dev = match self.device.as_ref() {
+            Some(d) => d,
+            None => return,
         };
 
         let mut applied_perf_mode: Option<PerfMode> = None;
@@ -790,8 +807,8 @@ impl DeviceController {
                 );
             } else {
                 info!(
-                    "Power source event ({:?}) detected EC perf mode drift ({:?} != {:?}); restoring {:?}",
-                    current, live_perf, target_mode, target_mode
+                    "Power source event ({:?} -> {:?}) detected EC perf mode drift ({:?} != {:?}); restoring {:?}",
+                    self.last_power_source, current, live_perf, target_mode, target_mode
                 );
             }
             if let Err(e) = command::set_perf_mode(dev, target_mode) {

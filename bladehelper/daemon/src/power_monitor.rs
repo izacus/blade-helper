@@ -9,6 +9,7 @@ use std::time::Duration;
 /// Windows power broadcast event constants (safe to test on all platforms).
 pub const PBT_APMSUSPEND: u32 = 0x0004;
 pub const PBT_APMRESUMESUSPEND: u32 = 0x0007;
+pub const PBT_APMPOWERSTATUSCHANGE: u32 = 0x000A;
 pub const PBT_APMRESUMEAUTOMATIC: u32 = 0x0012;
 pub const PBT_POWERSETTINGCHANGE: u32 = 0x8013;
 
@@ -22,6 +23,10 @@ pub const DISPLAY_STATE_DIMMED: u32 = 2;
 pub enum PowerEventKind {
     /// AC ↔ Battery power source changed.
     PowerSourceChanged,
+    /// Power topology or charger configuration changed without necessarily flipping
+    /// AC ↔ Battery (e.g., plugging in the Razer AC adapter alongside USB-C, USB-C PD
+    /// wattage renegotiation on eGPU/dock attach, or ACPI battery/power status updates).
+    PowerReconfigured,
     /// System entering sleep, Modern Standby (S0), or hibernate — release USB handle & go inert.
     SystemSuspended,
     /// System resumed from sleep, Modern Standby, or hibernate.
@@ -37,22 +42,25 @@ pub enum PowerEventKind {
 pub fn classify_power_event(event_type: u32) -> Option<PowerEventKind> {
     match event_type {
         PBT_POWERSETTINGCHANGE => Some(PowerEventKind::PowerSourceChanged),
+        PBT_APMPOWERSTATUSCHANGE => Some(PowerEventKind::PowerReconfigured),
         PBT_APMRESUMEAUTOMATIC | PBT_APMRESUMESUSPEND => Some(PowerEventKind::SystemResumed),
         _ => None,
     }
 }
 
-/// Stateful filter that suppresses `PBT_POWERSETTINGCHANGE` (AC ↔ Battery) notifications
-/// while the system is suspended in S0 Modern Standby / sleep, preventing unnecessary USB
-/// HID wakeups or lighting/profile changes while asleep. On wake (`PBT_APMRESUMEAUTOMATIC`
-/// / `PBT_APMRESUMESUSPEND`), clears the suspended flag and emits `SystemResumed` so the
-/// daemon reconciles all EC states for the current power source. Also tracks
-/// `GUID_CONSOLE_DISPLAY_STATE` (`Off` → `On`) to catch Modern Standby (`506`/`507`) and
-/// lid-open wakes on AC where Windows does not emit `PBT_APMRESUMEAUTOMATIC`.
+/// Stateful filter that suppresses `PBT_POWERSETTINGCHANGE` (AC ↔ Battery) and power
+/// reconfiguration notifications while the system is suspended in S0 Modern Standby / sleep,
+/// preventing unnecessary USB HID wakeups or lighting/profile changes while asleep. On wake
+/// (`PBT_APMRESUMEAUTOMATIC` / `PBT_APMRESUMESUSPEND`), clears the suspended flag and emits
+/// `SystemResumed` so the daemon reconciles all EC states for the current power source. Also
+/// tracks `GUID_CONSOLE_DISPLAY_STATE` (`Off` → `On`) to catch Modern Standby (`506`/`507`)
+/// and lid-open wakes on AC where Windows does not emit `PBT_APMRESUMEAUTOMATIC`, and ignores
+/// the initial `GUID_POWERSCHEME_PERSONALITY` registration callback.
 #[derive(Debug, Default)]
 pub struct PowerEventFilter {
     suspended: bool,
     display_off: bool,
+    power_scheme_initialized: bool,
 }
 
 impl PowerEventFilter {
@@ -60,6 +68,7 @@ impl PowerEventFilter {
         Self {
             suspended: false,
             display_off: false,
+            power_scheme_initialized: false,
         }
     }
 
@@ -71,8 +80,9 @@ impl PowerEventFilter {
         self.display_off
     }
 
-    /// Processes a raw Windows `PBT_*` power broadcast event (suspend/resume or
-    /// `GUID_ACDC_POWER_SOURCE`) and returns whether the daemon should dispatch an event now.
+    /// Processes a raw Windows `PBT_*` power broadcast event (suspend/resume,
+    /// `PBT_APMPOWERSTATUSCHANGE`, or `GUID_ACDC_POWER_SOURCE`) and returns whether the daemon
+    /// should dispatch an event now.
     pub fn on_raw_event(&mut self, event_type: u32) -> Option<PowerEventKind> {
         match event_type {
             PBT_APMSUSPEND => {
@@ -94,8 +104,32 @@ impl PowerEventFilter {
                     Some(PowerEventKind::PowerSourceChanged)
                 }
             }
+            PBT_APMPOWERSTATUSCHANGE => self.on_power_reconfigured(),
             _ => None,
         }
+    }
+
+    /// Processes a power reconfiguration hint (ACPI battery/EC status change, PnP dock/eGPU
+    /// arrival/removal, or `PBT_APMPOWERSTATUSCHANGE`), suppressing it while suspended.
+    pub fn on_power_reconfigured(&self) -> Option<PowerEventKind> {
+        if self.suspended {
+            None
+        } else {
+            Some(PowerEventKind::PowerReconfigured)
+        }
+    }
+
+    /// Processes a `GUID_POWERSCHEME_PERSONALITY` notification.
+    ///
+    /// Ignores the initial callback fired immediately upon registration; subsequent callbacks
+    /// (including GPU/chipset drivers resetting the scheme on eGPU/dock attach) emit
+    /// `PowerReconfigured` while awake.
+    pub fn on_power_scheme_change(&mut self) -> Option<PowerEventKind> {
+        if !self.power_scheme_initialized {
+            self.power_scheme_initialized = true;
+            return None;
+        }
+        self.on_power_reconfigured()
     }
 
     /// Processes a `GUID_CONSOLE_DISPLAY_STATE` payload (`0` = Off, `1` = On, `2` = Dimmed).
@@ -128,8 +162,27 @@ enum MonitorSignal {
     #[cfg_attr(not(windows), allow(dead_code))]
     Event(PowerEventKind),
     #[cfg_attr(not(windows), allow(dead_code))]
+    ExternalPowerReconfigured,
+    #[cfg_attr(not(windows), allow(dead_code))]
     Suspended,
     Shutdown,
+}
+
+/// Cloneable, thread-safe handle for feeding external OS power-reconfiguration signals
+/// (such as Windows Service `SERVICE_CONTROL_POWEREVENT` / `PBT_APMPOWERSTATUSCHANGE`)
+/// into [`PowerMonitor`]'s suspend gate and coalescing queue.
+#[derive(Clone, Default)]
+pub struct PowerReconfigureTrigger {
+    tx: Option<mpsc::Sender<MonitorSignal>>,
+}
+
+impl PowerReconfigureTrigger {
+    /// Signals a potential power reconfiguration (no-op if the monitor is stopped or polling).
+    pub fn notify(&self) {
+        if let Some(ref tx) = self.tx {
+            let _ = tx.send(MonitorSignal::ExternalPowerReconfigured);
+        }
+    }
 }
 
 /// Event-driven power-source & suspend/hibernate/resume monitor.
@@ -162,21 +215,41 @@ impl PowerMonitor {
             match win::register_notifications(tx.clone()) {
                 Ok(guard) => {
                     info!(
-                        "Power monitor active (event-driven via GUID_ACDC_POWER_SOURCE + GUID_CONSOLE_DISPLAY_STATE + suspend/resume; zero idle polling)"
+                        "Power monitor active (event-driven via power settings, PnP dock/eGPU, WMI battery/ACPI, and suspend/resume; zero idle polling)"
                     );
                     let worker = thread::spawn(move || {
+                        let mut worker_suspended = false;
                         while let Ok(sig) = rx.recv() {
                             match sig {
                                 MonitorSignal::Shutdown => break,
                                 MonitorSignal::Suspended => {
+                                    worker_suspended = true;
                                     debug!("System entering suspend/S0 sleep; placing daemon into inert standby until resume");
                                     on_event(PowerEventKind::SystemSuspended);
                                 }
-                                MonitorSignal::Event(mut kind) => {
-                                    // Interruptible coalesce window: give USB/EC extra time to settle after resume/hibernate
-                                    let mut deadline = std::time::Instant::now()
+                                MonitorSignal::ExternalPowerReconfigured if worker_suspended => {
+                                    debug!("Suppressing external power reconfiguration signal while suspended");
+                                }
+                                MonitorSignal::Event(_)
+                                | MonitorSignal::ExternalPowerReconfigured => {
+                                    let mut kind = match sig {
+                                        MonitorSignal::Event(k) => k,
+                                        MonitorSignal::ExternalPowerReconfigured => {
+                                            PowerEventKind::PowerReconfigured
+                                        }
+                                        _ => unreachable!(),
+                                    };
+                                    if kind == PowerEventKind::SystemResumed {
+                                        worker_suspended = false;
+                                    }
+                                    // Interruptible coalesce window: give USB-C PD, barrel AC handoff,
+                                    // eGPU enumeration, or resume extra time to settle before reading EC.
+                                    let first_at = std::time::Instant::now();
+                                    let max_deadline = first_at + Duration::from_millis(1500);
+                                    let mut deadline = first_at
                                         + Duration::from_millis(match kind {
                                             PowerEventKind::SystemResumed => 1000,
+                                            PowerEventKind::PowerReconfigured => 750,
                                             PowerEventKind::DisplayResumed => 500,
                                             PowerEventKind::PowerSourceChanged => 250,
                                             PowerEventKind::SystemSuspended => 0,
@@ -197,6 +270,7 @@ impl PowerMonitor {
                                             | Ok(MonitorSignal::Event(
                                                 PowerEventKind::SystemSuspended,
                                             )) => {
+                                                worker_suspended = true;
                                                 debug!("System entered suspend during coalesce window; canceling pending {:?}", kind);
                                                 canceled_by_suspend = true;
                                                 break;
@@ -204,6 +278,7 @@ impl PowerMonitor {
                                             Ok(MonitorSignal::Event(
                                                 PowerEventKind::SystemResumed,
                                             )) => {
+                                                worker_suspended = false;
                                                 if kind != PowerEventKind::SystemResumed {
                                                     kind = PowerEventKind::SystemResumed;
                                                     deadline = std::time::Instant::now()
@@ -213,7 +288,11 @@ impl PowerMonitor {
                                             Ok(MonitorSignal::Event(
                                                 PowerEventKind::DisplayResumed,
                                             )) => {
-                                                if kind == PowerEventKind::PowerSourceChanged {
+                                                if matches!(
+                                                    kind,
+                                                    PowerEventKind::PowerSourceChanged
+                                                        | PowerEventKind::PowerReconfigured
+                                                ) {
                                                     kind = PowerEventKind::DisplayResumed;
                                                     deadline = std::time::Instant::now()
                                                         + Duration::from_millis(500);
@@ -221,7 +300,26 @@ impl PowerMonitor {
                                             }
                                             Ok(MonitorSignal::Event(
                                                 PowerEventKind::PowerSourceChanged,
-                                            )) => {}
+                                            )) => {
+                                                if kind == PowerEventKind::PowerReconfigured {
+                                                    kind = PowerEventKind::PowerSourceChanged;
+                                                }
+                                            }
+                                            Ok(MonitorSignal::Event(
+                                                PowerEventKind::PowerReconfigured,
+                                            ))
+                                            | Ok(MonitorSignal::ExternalPowerReconfigured) => {
+                                                if kind == PowerEventKind::PowerReconfigured {
+                                                    // Gently slide the coalesce window during bursty
+                                                    // dock/eGPU/PD handoffs, capped at 1500ms total.
+                                                    let extended = (std::time::Instant::now()
+                                                        + Duration::from_millis(500))
+                                                    .min(max_deadline);
+                                                    if extended > deadline {
+                                                        deadline = extended;
+                                                    }
+                                                }
+                                            }
                                             Err(mpsc::RecvTimeoutError::Timeout) => break,
                                             Err(mpsc::RecvTimeoutError::Disconnected) => {
                                                 stop = true;
@@ -281,6 +379,20 @@ impl PowerMonitor {
         self.event_driven
     }
 
+    /// Returns a cloneable trigger handle for injecting external power-reconfiguration
+    /// notifications (e.g., Windows Service `PBT_APMPOWERSTATUSCHANGE`).
+    pub fn reconfigure_trigger(&self) -> PowerReconfigureTrigger {
+        PowerReconfigureTrigger {
+            tx: self.tx.clone(),
+        }
+    }
+
+    /// Injects an external power-reconfiguration notification into the monitor's
+    /// suspend gate and coalescing queue.
+    pub fn notify_power_reconfigured(&self) {
+        self.reconfigure_trigger().notify();
+    }
+
     /// Unregisters OS callbacks and waits for the background monitor thread to exit.
     pub fn stop(mut self) {
         #[cfg(windows)]
@@ -314,22 +426,56 @@ impl Drop for PowerMonitor {
 #[cfg(windows)]
 mod win {
     use super::{MonitorSignal, PowerEventFilter, PBT_APMSUSPEND, PBT_POWERSETTINGCHANGE};
-    use log::warn;
+    use log::{debug, warn};
     use std::ffi::c_void;
+    use std::mem::{size_of, zeroed};
     use std::ptr;
     use std::sync::mpsc::Sender;
     use std::sync::Mutex;
     use windows_sys::core::GUID;
-    use windows_sys::Win32::Foundation::{ERROR_SUCCESS, HANDLE};
+    use windows_sys::Win32::Devices::DeviceAndDriverInstallation::{
+        CM_Register_Notification, CM_Unregister_Notification, CM_NOTIFY_ACTION,
+        CM_NOTIFY_ACTION_DEVICEINTERFACEARRIVAL, CM_NOTIFY_ACTION_DEVICEINTERFACEREMOVAL,
+        CM_NOTIFY_EVENT_DATA, CM_NOTIFY_FILTER, CM_NOTIFY_FILTER_TYPE_DEVICEINTERFACE, CR_SUCCESS,
+        HCMNOTIFICATION,
+    };
+    use windows_sys::Win32::Devices::Display::GUID_DEVINTERFACE_DISPLAY_ADAPTER;
+    use windows_sys::Win32::Devices::Usb::{
+        GUID_DEVINTERFACE_USB_HOST_CONTROLLER, GUID_DEVINTERFACE_USB_HUB,
+    };
+    use windows_sys::Win32::Foundation::{ERROR_SUCCESS, FreeLibrary, HANDLE, HMODULE};
+    use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
     use windows_sys::Win32::System::Power::{
         PowerRegisterSuspendResumeNotification, PowerSettingRegisterNotification,
         PowerSettingUnregisterNotification, PowerUnregisterSuspendResumeNotification,
-        DEVICE_NOTIFY_SUBSCRIBE_PARAMETERS, HPOWERNOTIFY, POWERBROADCAST_SETTING,
+        DEVICE_NOTIFY_SUBSCRIBE_PARAMETERS, GUID_DEVICE_BATTERY, HPOWERNOTIFY,
+        POWERBROADCAST_SETTING,
     };
     use windows_sys::Win32::System::SystemServices::{
-        GUID_ACDC_POWER_SOURCE, GUID_CONSOLE_DISPLAY_STATE,
+        GUID_ACDC_POWER_SOURCE, GUID_CONSOLE_DISPLAY_STATE, GUID_POWERSCHEME_PERSONALITY,
     };
     use windows_sys::Win32::UI::WindowsAndMessaging::DEVICE_NOTIFY_CALLBACK;
+
+    /// Kernel WMI `BatteryStatusChange` (`{cddfa0c3-7c5b-4e43-a034-059fa5b84364}`),
+    /// fired by `cmbatt.sys`/`battc.sys` on ACPI `Notify(AC0/BAT0, 0x80)` whenever an
+    /// adapter or USB-C PD contract reconfigures—even when AC remains online.
+    const BATTERY_STATUS_CHANGE_WMI_GUID: GUID =
+        GUID::from_u128(0xcddfa0c3_7c5b_4e43_a034_059fa5b84364);
+
+    /// ACPI-WMI `Acpi_Event` (`{ada7eacb-96e1-4d5d-8a87-a055572ecc04}`),
+    /// fired on firmware/EC ACPI-WMI hardware notifications.
+    const ACPI_EVENT_WMI_GUID: GUID = GUID::from_u128(0xada7eacb_96e1_4d5d_8a87_a055572ecc04);
+
+    /// `wmium.h` flag for invoking the WMI notification callback directly.
+    const NOTIFICATION_CALLBACK_DIRECT: u32 = 0x0000_0004;
+
+    type WmiNotificationRegistrationWFn = unsafe extern "system" fn(
+        guid: *mut GUID,
+        enable: u8,
+        delivery_info: *mut c_void,
+        delivery_context: usize,
+        flags: u32,
+    ) -> u32;
 
     struct CallbackState {
         tx: Sender<MonitorSignal>,
@@ -339,7 +485,12 @@ mod win {
     pub struct RegistrationGuard {
         power_handle: HPOWERNOTIFY,
         display_handle: HPOWERNOTIFY,
+        scheme_handle: HPOWERNOTIFY,
         suspend_handle: HPOWERNOTIFY,
+        pnp_handles: Vec<HCMNOTIFICATION>,
+        wmi_module: HMODULE,
+        wmi_register_fn: Option<WmiNotificationRegistrationWFn>,
+        wmi_guids: Vec<GUID>,
         // Heap-allocated parameter block kept alive across the entire registration
         _params: Box<DEVICE_NOTIFY_SUBSCRIBE_PARAMETERS>,
         // Mutex-wrapped state is Sync so concurrent OS thread-pool callbacks are sound
@@ -365,6 +516,12 @@ mod win {
                     }
                     self.display_handle = 0;
                 }
+                if self.scheme_handle != 0 {
+                    if PowerSettingUnregisterNotification(self.scheme_handle) != ERROR_SUCCESS {
+                        all_unregistered = false;
+                    }
+                    self.scheme_handle = 0;
+                }
                 if self.suspend_handle != 0 {
                     if PowerUnregisterSuspendResumeNotification(self.suspend_handle)
                         != ERROR_SUCCESS
@@ -372,6 +529,29 @@ mod win {
                         all_unregistered = false;
                     }
                     self.suspend_handle = 0;
+                }
+                for handle in self.pnp_handles.drain(..) {
+                    if !handle.is_null() && CM_Unregister_Notification(handle) != CR_SUCCESS {
+                        all_unregistered = false;
+                    }
+                }
+                if let Some(wmi_reg) = self.wmi_register_fn {
+                    for mut guid in self.wmi_guids.drain(..) {
+                        let status = wmi_reg(
+                            &mut guid,
+                            0,
+                            wmi_callback as *mut c_void,
+                            self._ctx as usize,
+                            NOTIFICATION_CALLBACK_DIRECT,
+                        );
+                        if status != ERROR_SUCCESS {
+                            all_unregistered = false;
+                        }
+                    }
+                }
+                if all_unregistered && !self.wmi_module.is_null() {
+                    let _ = FreeLibrary(self.wmi_module);
+                    self.wmi_module = ptr::null_mut();
                 }
                 // Only free context if all OS callbacks were successfully unregistered (avoids UAF)
                 if all_unregistered && !self._ctx.is_null() {
@@ -407,6 +587,10 @@ mod win {
                                 let _ = state.tx.send(MonitorSignal::Event(kind));
                             }
                         }
+                    } else if guid_eq(&pbs.PowerSetting, &GUID_POWERSCHEME_PERSONALITY) {
+                        if let Some(kind) = state.filter.on_power_scheme_change() {
+                            let _ = state.tx.send(MonitorSignal::Event(kind));
+                        }
                     } else if let Some(kind) = state.filter.on_raw_event(event_type) {
                         let _ = state.tx.send(MonitorSignal::Event(kind));
                     }
@@ -416,6 +600,122 @@ mod win {
             }
         }
         ERROR_SUCCESS
+    }
+
+    unsafe extern "system" fn pnp_callback(
+        _hnotify: HCMNOTIFICATION,
+        context: *const c_void,
+        action: CM_NOTIFY_ACTION,
+        _event_data: *const CM_NOTIFY_EVENT_DATA,
+        _event_data_size: u32,
+    ) -> u32 {
+        if !context.is_null()
+            && matches!(
+                action,
+                CM_NOTIFY_ACTION_DEVICEINTERFACEARRIVAL | CM_NOTIFY_ACTION_DEVICEINTERFACEREMOVAL
+            )
+        {
+            let state_lock = &*(context as *const Mutex<CallbackState>);
+            if let Ok(state) = state_lock.lock() {
+                if let Some(kind) = state.filter.on_power_reconfigured() {
+                    let _ = state.tx.send(MonitorSignal::Event(kind));
+                }
+            }
+        }
+        ERROR_SUCCESS
+    }
+
+    unsafe extern "system" fn wmi_callback(_wnode: *mut c_void, notification_context: usize) {
+        if notification_context != 0 {
+            let state_lock = &*(notification_context as *const Mutex<CallbackState>);
+            if let Ok(state) = state_lock.lock() {
+                if let Some(kind) = state.filter.on_power_reconfigured() {
+                    let _ = state.tx.send(MonitorSignal::Event(kind));
+                }
+            }
+        }
+    }
+
+    fn register_pnp_interfaces(ctx_ptr: *mut Mutex<CallbackState>) -> Vec<HCMNOTIFICATION> {
+        let guids = [
+            ("USB Hub", GUID_DEVINTERFACE_USB_HUB),
+            ("USB Host Controller", GUID_DEVINTERFACE_USB_HOST_CONTROLLER),
+            ("Display Adapter", GUID_DEVINTERFACE_DISPLAY_ADAPTER),
+            ("Battery", GUID_DEVICE_BATTERY),
+        ];
+        let mut handles = Vec::new();
+        for (label, class_guid) in guids {
+            let mut filter: CM_NOTIFY_FILTER = unsafe { zeroed() };
+            filter.cbSize = size_of::<CM_NOTIFY_FILTER>() as u32;
+            filter.FilterType = CM_NOTIFY_FILTER_TYPE_DEVICEINTERFACE;
+            filter.u.DeviceInterface.ClassGuid = class_guid;
+
+            let mut handle: HCMNOTIFICATION = ptr::null_mut();
+            let cr = unsafe {
+                CM_Register_Notification(&filter, ctx_ptr.cast(), Some(pnp_callback), &mut handle)
+            };
+            if cr == CR_SUCCESS && !handle.is_null() {
+                handles.push(handle);
+            } else {
+                debug!(
+                    "Failed to register PnP notification for {} (CR={}); continuing without it",
+                    label, cr
+                );
+            }
+        }
+        handles
+    }
+
+    fn register_wmi_notifications(
+        ctx_ptr: *mut Mutex<CallbackState>,
+    ) -> (HMODULE, Option<WmiNotificationRegistrationWFn>, Vec<GUID>) {
+        let dll_wide: Vec<u16> = "advapi32.dll\0".encode_utf16().collect();
+        let module = unsafe { LoadLibraryW(dll_wide.as_ptr()) };
+        if module.is_null() {
+            return (ptr::null_mut(), None, Vec::new());
+        }
+        let proc = unsafe { GetProcAddress(module, b"WmiNotificationRegistrationW\0".as_ptr()) };
+        let Some(raw_fn) = proc else {
+            unsafe {
+                let _ = FreeLibrary(module);
+            }
+            return (ptr::null_mut(), None, Vec::new());
+        };
+        let wmi_reg: WmiNotificationRegistrationWFn = unsafe { std::mem::transmute(raw_fn) };
+
+        let targets = [
+            ("BatteryStatusChange", BATTERY_STATUS_CHANGE_WMI_GUID),
+            ("Acpi_Event", ACPI_EVENT_WMI_GUID),
+        ];
+        let mut registered = Vec::new();
+        for (label, mut guid) in targets {
+            let status = unsafe {
+                wmi_reg(
+                    &mut guid,
+                    1,
+                    wmi_callback as *mut c_void,
+                    ctx_ptr as usize,
+                    NOTIFICATION_CALLBACK_DIRECT,
+                )
+            };
+            if status == ERROR_SUCCESS {
+                debug!("Registered kernel WMI notification for {}", label);
+                registered.push(guid);
+            } else {
+                debug!(
+                    "Kernel WMI notification for {} unavailable (status={}); falling back to Win32 power/PnP triggers",
+                    label, status
+                );
+            }
+        }
+
+        if registered.is_empty() {
+            unsafe {
+                let _ = FreeLibrary(module);
+            }
+            return (ptr::null_mut(), None, Vec::new());
+        }
+        (module, Some(wmi_reg), registered)
     }
 
     pub fn register_notifications(
@@ -463,6 +763,23 @@ mod win {
             display_handle = 0;
         }
 
+        let mut scheme_handle: HPOWERNOTIFY = 0;
+        let scheme_status = unsafe {
+            PowerSettingRegisterNotification(
+                &GUID_POWERSCHEME_PERSONALITY,
+                DEVICE_NOTIFY_CALLBACK,
+                (&mut *params as *mut DEVICE_NOTIFY_SUBSCRIBE_PARAMETERS).cast(),
+                &mut scheme_handle as *mut HPOWERNOTIFY as *mut HANDLE,
+            )
+        };
+        if scheme_status != ERROR_SUCCESS {
+            debug!(
+                "Failed to register Windows power scheme personality notifications ({})",
+                scheme_status
+            );
+            scheme_handle = 0;
+        }
+
         let mut suspend_handle: HPOWERNOTIFY = 0;
         let suspend_status = unsafe {
             PowerRegisterSuspendResumeNotification(
@@ -479,10 +796,18 @@ mod win {
             suspend_handle = 0;
         }
 
+        let pnp_handles = register_pnp_interfaces(ctx_ptr);
+        let (wmi_module, wmi_register_fn, wmi_guids) = register_wmi_notifications(ctx_ptr);
+
         Ok(RegistrationGuard {
             power_handle,
             display_handle,
+            scheme_handle,
             suspend_handle,
+            pnp_handles,
+            wmi_module,
+            wmi_register_fn,
+            wmi_guids,
             _params: params,
             _ctx: ctx_ptr,
         })

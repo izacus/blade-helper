@@ -2,8 +2,8 @@
 use bladehelper_daemon::power_monitor::PowerMonitor;
 use bladehelper_daemon::power_monitor::{
     classify_power_event, PowerEventFilter, PowerEventKind, DISPLAY_STATE_DIMMED,
-    DISPLAY_STATE_OFF, DISPLAY_STATE_ON, PBT_APMRESUMEAUTOMATIC, PBT_APMRESUMESUSPEND,
-    PBT_APMSUSPEND, PBT_POWERSETTINGCHANGE,
+    DISPLAY_STATE_OFF, DISPLAY_STATE_ON, PBT_APMPOWERSTATUSCHANGE, PBT_APMRESUMEAUTOMATIC,
+    PBT_APMRESUMESUSPEND, PBT_APMSUSPEND, PBT_POWERSETTINGCHANGE,
 };
 #[cfg(windows)]
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -19,6 +19,10 @@ fn test_classify_power_event_filters_and_distinguishes_resume() {
         Some(PowerEventKind::PowerSourceChanged)
     );
     assert_eq!(
+        classify_power_event(PBT_APMPOWERSTATUSCHANGE),
+        Some(PowerEventKind::PowerReconfigured)
+    );
+    assert_eq!(
         classify_power_event(PBT_APMRESUMEAUTOMATIC),
         Some(PowerEventKind::SystemResumed)
     );
@@ -29,6 +33,44 @@ fn test_classify_power_event_filters_and_distinguishes_resume() {
     // Must not wake USB when entering suspend/hibernate
     assert_eq!(classify_power_event(PBT_APMSUSPEND), None);
     assert_eq!(classify_power_event(0), None);
+}
+
+#[test]
+fn test_power_event_filter_handles_reconfiguration_and_power_scheme_events() {
+    let mut filter = PowerEventFilter::new();
+
+    // Initial GUID_POWERSCHEME_PERSONALITY callback on registration is ignored
+    assert_eq!(filter.on_power_scheme_change(), None);
+    // Subsequent scheme resets (e.g. GPU driver on eGPU attach) emit PowerReconfigured
+    assert_eq!(
+        filter.on_power_scheme_change(),
+        Some(PowerEventKind::PowerReconfigured)
+    );
+    // PBT_APMPOWERSTATUSCHANGE and direct reconfiguration triggers emit PowerReconfigured
+    assert_eq!(
+        filter.on_raw_event(PBT_APMPOWERSTATUSCHANGE),
+        Some(PowerEventKind::PowerReconfigured)
+    );
+    assert_eq!(
+        filter.on_power_reconfigured(),
+        Some(PowerEventKind::PowerReconfigured)
+    );
+
+    // All reconfiguration triggers are suppressed while suspended in S0 sleep
+    assert_eq!(filter.on_raw_event(PBT_APMSUSPEND), None);
+    assert_eq!(filter.on_power_reconfigured(), None);
+    assert_eq!(filter.on_power_scheme_change(), None);
+    assert_eq!(filter.on_raw_event(PBT_APMPOWERSTATUSCHANGE), None);
+
+    // Resume re-enables them cleanly
+    assert_eq!(
+        filter.on_raw_event(PBT_APMRESUMEAUTOMATIC),
+        Some(PowerEventKind::SystemResumed)
+    );
+    assert_eq!(
+        filter.on_power_reconfigured(),
+        Some(PowerEventKind::PowerReconfigured)
+    );
 }
 
 #[test]
@@ -130,6 +172,14 @@ fn test_windows_power_monitor_registers_event_driven_and_stops_cleanly() {
     // Wait briefly for the initial Windows GUID_ACDC_POWER_SOURCE callback + 250ms coalesce
     std::thread::sleep(Duration::from_millis(450));
     assert!(calls.load(Ordering::SeqCst) >= 1);
+
+    // Injecting an external reconfiguration burst (e.g. PBT_APMPOWERSTATUSCHANGE) coalesces into one dispatch
+    let before = calls.load(Ordering::SeqCst);
+    let trigger = monitor.reconfigure_trigger();
+    trigger.notify();
+    trigger.notify();
+    std::thread::sleep(Duration::from_millis(1000));
+    assert_eq!(calls.load(Ordering::SeqCst), before + 1);
 
     shutdown.store(true, Ordering::SeqCst);
     monitor.stop();

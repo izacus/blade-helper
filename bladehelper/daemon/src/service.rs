@@ -10,9 +10,9 @@ pub mod win_service {
     use windows_service::{
         define_windows_service,
         service::{
-            ServiceAccess, ServiceControl, ServiceControlAccept, ServiceErrorControl,
-            ServiceExitCode, ServiceInfo, ServiceStartType, ServiceState, ServiceStatus,
-            ServiceType, SessionChangeReason,
+            PowerEventParam, ServiceAccess, ServiceControl, ServiceControlAccept,
+            ServiceErrorControl, ServiceExitCode, ServiceInfo, ServiceStartType, ServiceState,
+            ServiceStatus, ServiceType, SessionChangeReason,
         },
         service_control_handler::{self, ServiceControlHandlerResult},
         service_dispatcher,
@@ -39,7 +39,7 @@ pub mod win_service {
     fn run_service_inner() -> windows_service::Result<()> {
         let shutdown = Arc::new(AtomicBool::new(false));
         let shutdown_handler = shutdown.clone();
-        let (session_tx, session_rx) = mpsc::channel::<()>();
+        let (service_tx, service_rx) = mpsc::channel::<crate::ServiceEvent>();
 
         let status_handle =
             service_control_handler::register(SERVICE_NAME, move |control| match control {
@@ -65,10 +65,19 @@ pub mod win_service {
                             "{} received session event {:?} (session {})",
                             SERVICE_NAME, param.reason, param.notification.session_id
                         );
-                        let _ = session_tx.send(());
+                        let _ = service_tx.send(crate::ServiceEvent::SessionActive);
                     }
                     ServiceControlHandlerResult::NoError
                 }
+                ServiceControl::PowerEvent(PowerEventParam::PowerStatusChange) => {
+                    debug!(
+                        "{} received PBT_APMPOWERSTATUSCHANGE from SCM",
+                        SERVICE_NAME
+                    );
+                    let _ = service_tx.send(crate::ServiceEvent::PowerStatusChange);
+                    ServiceControlHandlerResult::NoError
+                }
+                ServiceControl::PowerEvent(_) => ServiceControlHandlerResult::NoError,
                 ServiceControl::Interrogate => ServiceControlHandlerResult::NoError,
                 _ => ServiceControlHandlerResult::NotImplemented,
             })?;
@@ -78,6 +87,7 @@ pub mod win_service {
             current_state: ServiceState::Running,
             controls_accepted: ServiceControlAccept::STOP
                 | ServiceControlAccept::SHUTDOWN
+                | ServiceControlAccept::POWER_EVENT
                 | ServiceControlAccept::SESSION_CHANGE,
             exit_code: ServiceExitCode::Win32(0),
             checkpoint: 0,
@@ -86,7 +96,7 @@ pub mod win_service {
         })?;
 
         info!("{} service running", SERVICE_NAME);
-        crate::run_daemon_loop(shutdown, Some(session_rx));
+        crate::run_daemon_loop(shutdown, Some(service_rx));
 
         let _ = status_handle.set_service_status(ServiceStatus {
             service_type: ServiceType::OWN_PROCESS,
