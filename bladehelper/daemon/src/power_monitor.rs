@@ -443,7 +443,7 @@ mod win {
     use windows_sys::Win32::Devices::Usb::{
         GUID_DEVINTERFACE_USB_HOST_CONTROLLER, GUID_DEVINTERFACE_USB_HUB,
     };
-    use windows_sys::Win32::Foundation::{ERROR_SUCCESS, FreeLibrary, HANDLE, HMODULE};
+    use windows_sys::Win32::Foundation::{FreeLibrary, ERROR_SUCCESS, HANDLE, HMODULE};
     use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
     use windows_sys::Win32::System::Power::{
         PowerRegisterSuspendResumeNotification, PowerSettingRegisterNotification,
@@ -674,7 +674,8 @@ mod win {
         if module.is_null() {
             return (ptr::null_mut(), None, Vec::new());
         }
-        let proc = unsafe { GetProcAddress(module, b"WmiNotificationRegistrationW\0".as_ptr()) };
+        let proc =
+            unsafe { GetProcAddress(module, c"WmiNotificationRegistrationW".as_ptr().cast()) };
         let Some(raw_fn) = proc else {
             unsafe {
                 let _ = FreeLibrary(module);

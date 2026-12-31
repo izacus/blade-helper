@@ -760,10 +760,7 @@ impl DeviceController {
         let current = match self.device.as_ref().map(command::get_power_source) {
             Some(Ok(p)) => p,
             Some(Err(e)) => {
-                debug!(
-                    "Power source read failed ({}); reconnecting once",
-                    e
-                );
+                debug!("Power source read failed ({}); reconnecting once", e);
                 self.drop_device();
                 if !self.try_connect() {
                     return;
