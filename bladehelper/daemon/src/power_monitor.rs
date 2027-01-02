@@ -221,6 +221,21 @@ impl PowerReconfigureTrigger {
     }
 }
 
+/// Delay before the one-shot follow-up verification check after a power reconfiguration
+/// or power-source event. USB-C PD negotiation, DisplayPort Alt-Mode link training, and
+/// dual-charger handoffs can cause the Razer EC to reset its performance mode 2–4 seconds
+/// after the initial PnP/power event arrives.
+pub const RECONFIGURE_FOLLOWUP_DELAY_MS: u64 = 3500;
+
+/// Returns `true` if `kind` should arm a single delayed follow-up verification check to
+/// catch late EC firmware resets after USB-C PD / monitor / dual-charger settlement.
+pub const fn should_arm_followup_check(kind: PowerEventKind) -> bool {
+    matches!(
+        kind,
+        PowerEventKind::PowerReconfigured | PowerEventKind::PowerSourceChanged
+    )
+}
+
 /// Event-driven power-source & suspend/hibernate/resume monitor.
 ///
 /// On Windows, registers for `GUID_ACDC_POWER_SOURCE` and suspend/resume callbacks via
@@ -251,15 +266,50 @@ impl PowerMonitor {
             match win::register_notifications(tx.clone()) {
                 Ok(guard) => {
                     info!(
-                        "Power monitor active (event-driven via power settings, PnP dock/eGPU, WMI battery/ACPI, and suspend/resume; zero idle polling)"
+                        "Power monitor active (event-driven via power settings, PnP dock/monitor/eGPU, WMI battery/ACPI, and suspend/resume; zero idle polling)"
                     );
                     let worker = thread::spawn(move || {
                         let mut worker_suspended = false;
-                        while let Ok(sig) = rx.recv() {
+                        let mut followup_deadline: Option<std::time::Instant> = None;
+                        loop {
+                            let sig = match followup_deadline {
+                                Some(dl) => {
+                                    let now = std::time::Instant::now();
+                                    if now >= dl {
+                                        followup_deadline = None;
+                                        if !worker_suspended && !shutdown.load(Ordering::Relaxed) {
+                                            debug!(
+                                                "Dispatching follow-up power reconfiguration check"
+                                            );
+                                            on_event(PowerEventKind::PowerReconfigured);
+                                        }
+                                        continue;
+                                    }
+                                    match rx.recv_timeout(dl - now) {
+                                        Ok(sig) => sig,
+                                        Err(mpsc::RecvTimeoutError::Timeout) => {
+                                            followup_deadline = None;
+                                            if !worker_suspended
+                                                && !shutdown.load(Ordering::Relaxed)
+                                            {
+                                                debug!("Dispatching follow-up power reconfiguration check");
+                                                on_event(PowerEventKind::PowerReconfigured);
+                                            }
+                                            continue;
+                                        }
+                                        Err(mpsc::RecvTimeoutError::Disconnected) => break,
+                                    }
+                                }
+                                None => match rx.recv() {
+                                    Ok(sig) => sig,
+                                    Err(_) => break,
+                                },
+                            };
                             match sig {
                                 MonitorSignal::Shutdown => break,
                                 MonitorSignal::Suspended => {
                                     worker_suspended = true;
+                                    followup_deadline = None;
                                     debug!("System entering suspend/S0 sleep; placing daemon into inert standby until resume");
                                     on_event(PowerEventKind::SystemSuspended);
                                 }
@@ -278,8 +328,11 @@ impl PowerMonitor {
                                     if kind == PowerEventKind::SystemResumed {
                                         worker_suspended = false;
                                     }
+                                    // Clear any prior follow-up; it will be re-armed after this
+                                    // coalesced dispatch completes if applicable.
+                                    followup_deadline = None;
                                     // Interruptible coalesce window: give USB-C PD, barrel AC handoff,
-                                    // eGPU enumeration, or resume extra time to settle before reading EC.
+                                    // eGPU/monitor enumeration, or resume extra time to settle before reading EC.
                                     let first_at = std::time::Instant::now();
                                     let max_deadline = first_at + Duration::from_millis(1500);
                                     let mut deadline = first_at
@@ -386,11 +439,20 @@ impl PowerMonitor {
                                         break;
                                     }
                                     if canceled_by_suspend {
+                                        followup_deadline = None;
                                         on_event(PowerEventKind::SystemSuspended);
                                         continue;
                                     }
                                     debug!("Dispatching power event: {:?}", kind);
                                     on_event(kind);
+                                    if should_arm_followup_check(kind) {
+                                        followup_deadline = Some(
+                                            std::time::Instant::now()
+                                                + Duration::from_millis(
+                                                    RECONFIGURE_FOLLOWUP_DELAY_MS,
+                                                ),
+                                        );
+                                    }
                                 }
                             }
                         }
@@ -494,7 +556,9 @@ mod win {
         CM_NOTIFY_EVENT_DATA, CM_NOTIFY_FILTER, CM_NOTIFY_FILTER_TYPE_DEVICEINTERFACE, CR_SUCCESS,
         HCMNOTIFICATION,
     };
-    use windows_sys::Win32::Devices::Display::GUID_DEVINTERFACE_DISPLAY_ADAPTER;
+    use windows_sys::Win32::Devices::Display::{
+        GUID_DEVINTERFACE_DISPLAY_ADAPTER, GUID_DEVINTERFACE_MONITOR,
+    };
     use windows_sys::Win32::Devices::Usb::{
         GUID_DEVINTERFACE_USB_HOST_CONTROLLER, GUID_DEVINTERFACE_USB_HUB,
     };
@@ -711,6 +775,7 @@ mod win {
             ("USB Hub", GUID_DEVINTERFACE_USB_HUB),
             ("USB Host Controller", GUID_DEVINTERFACE_USB_HOST_CONTROLLER),
             ("Display Adapter", GUID_DEVINTERFACE_DISPLAY_ADAPTER),
+            ("Monitor", GUID_DEVINTERFACE_MONITOR),
             ("Battery", GUID_DEVICE_BATTERY),
         ];
         let mut handles = Vec::new();

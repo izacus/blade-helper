@@ -1,10 +1,10 @@
 #[cfg(windows)]
 use bladehelper_daemon::power_monitor::PowerMonitor;
 use bladehelper_daemon::power_monitor::{
-    classify_power_event, PowerEventFilter, PowerEventKind, DISPLAY_STATE_DIMMED,
-    DISPLAY_STATE_OFF, DISPLAY_STATE_ON, LID_STATE_CLOSED, LID_STATE_OPEN,
+    classify_power_event, should_arm_followup_check, PowerEventFilter, PowerEventKind,
+    DISPLAY_STATE_DIMMED, DISPLAY_STATE_OFF, DISPLAY_STATE_ON, LID_STATE_CLOSED, LID_STATE_OPEN,
     PBT_APMPOWERSTATUSCHANGE, PBT_APMRESUMEAUTOMATIC, PBT_APMRESUMESUSPEND, PBT_APMSUSPEND,
-    PBT_POWERSETTINGCHANGE,
+    PBT_POWERSETTINGCHANGE, RECONFIGURE_FOLLOWUP_DELAY_MS,
 };
 #[cfg(windows)]
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -189,6 +189,18 @@ fn test_power_event_filter_tracks_lid_open_transitions() {
     );
 }
 
+#[test]
+fn test_should_arm_followup_check_only_for_power_events() {
+    assert!(should_arm_followup_check(PowerEventKind::PowerReconfigured));
+    assert!(should_arm_followup_check(
+        PowerEventKind::PowerSourceChanged
+    ));
+    assert!(!should_arm_followup_check(PowerEventKind::SystemSuspended));
+    assert!(!should_arm_followup_check(PowerEventKind::SystemResumed));
+    assert!(!should_arm_followup_check(PowerEventKind::DisplayResumed));
+    assert!(!should_arm_followup_check(PowerEventKind::LidOpened));
+}
+
 #[cfg(windows)]
 #[test]
 fn test_windows_power_monitor_registers_event_driven_and_stops_cleanly() {
@@ -216,6 +228,11 @@ fn test_windows_power_monitor_registers_event_driven_and_stops_cleanly() {
     trigger.notify();
     std::thread::sleep(Duration::from_millis(1000));
     assert_eq!(calls.load(Ordering::SeqCst), before + 1);
+
+    // Single delayed follow-up verification fires once after RECONFIGURE_FOLLOWUP_DELAY_MS
+    // (catching late USB-C PD / DP Alt-Mode EC resets) and does not re-arm itself.
+    std::thread::sleep(Duration::from_millis(RECONFIGURE_FOLLOWUP_DELAY_MS + 300));
+    assert_eq!(calls.load(Ordering::SeqCst), before + 2);
 
     shutdown.store(true, Ordering::SeqCst);
     monitor.stop();
